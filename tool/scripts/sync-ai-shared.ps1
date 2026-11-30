@@ -802,6 +802,9 @@ This folder is the shared knowledge layer for Claude Code and Codex.
 - Shared skills live under skills\.
 - Claude memory archive lives under memory\claude-handoff\.
 - Claude/Codex adapters should point here; do not maintain competing copies of durable rules.
+- How to work with this person lives in user-rules.md. Read it at session start. When the
+  person corrects how you work, edit it there and then - not in runtime-local memory, which
+  only the runtime that wrote it can read.
 "@
     # Seed only, and deliberately generic: this is the first file a new vault contains, so
     # it must not reference folders or documents that exist only in the author's setup. It
@@ -810,6 +813,40 @@ This folder is the shared knowledge layer for Claude Code and Codex.
     $rulesPath = Join-Path $shared 'shared-rules.md'
     if (-not (Test-Path -LiteralPath $rulesPath)) { Write-Utf8 $rulesPath $rules }
     else { Write-Warning "shared-rules.md already exists, left untouched." }
+    # How agents should work with this particular person. Kept apart from shared-rules.md
+    # for two reasons: it is about a person, so it is private in a way the operating rules
+    # are not; and it is the one rules file every runtime must read at session start. Left
+    # in a runtime's own memory, a correction reaches only the runtime that wrote it down -
+    # switch model or account and the same correction has to be given again.
+    $userRules = @"
+# Working with this person
+
+Every agent reads this at session start, whichever model or account it runs under.
+
+## How to edit this file
+
+- When the person corrects how you work, edit this file there and then. Do not defer it
+  to the end of the session, and do not write it into runtime-local memory instead.
+- If a line already says the same thing, change that line rather than adding another.
+  Delete a rule the person has reversed.
+- Domain rules belong in the human vault's guide for that domain. Only rules about working
+  with this person, whatever the task, belong here.
+- Write the rule, not the story. Link to a record in the human vault if the reason matters.
+- Keep it short enough to read every session. When it grows long, merge before adding.
+
+## The person
+
+## Questions
+
+## Reports
+
+## Judgement
+
+## Tools
+"@
+    $userRulesPath = Join-Path $shared 'user-rules.md'
+    if (-not (Test-Path -LiteralPath $userRulesPath)) { Write-Utf8 $userRulesPath $userRules }
+    else { Write-Warning "user-rules.md already exists, left untouched." }
     # Same self-copy guard the Sync path has had all along (see the end of this file).
     # Its absence here broke the documented install exactly: copy both files into the
     # vault, run Initialize, and source and destination are the same file - Copy-Item

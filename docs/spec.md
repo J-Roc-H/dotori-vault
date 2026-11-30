@@ -33,6 +33,8 @@ it does not corrupt what 1 and 3 would need. Say so in its documentation.
 <vault>/
 +-- <entry document>            operating guide, owns the open-handoff list
 +-- <rules document>            memory schema and operating rules
++-- <user rules document>       how agents work with this person; every runtime reads it
+                                at session start, and corrections are written here
 +-- sync-<name>.ps1             the shim a session hook calls (implementation-specific)
 |
 +-- agents/                     agent definitions, one file each

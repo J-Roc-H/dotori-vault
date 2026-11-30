@@ -7,6 +7,16 @@ history contains private material. What is preserved is the order and the reason
 
 First public extraction. Nothing has been released yet.
 
+### One rules file for how agents work with you
+
+- `-Mode Initialize` seeds `user-rules.md` beside `shared-rules.md`, and never overwrites it
+  on a re-run. The seeded `shared-rules.md` tells every runtime to read it at session start
+  and to edit it when the person corrects how an agent works.
+- Why: a correction written into one runtime's memory is loaded only by that runtime. It
+  never reached Codex or Antigravity, and it was lost again on an account change. The
+  memory mirror kept the file; nothing loaded it.
+- Documented in `docs/memory.md`, `docs/routing.md`, `docs/spec.md` section 2 and the README.
+
 ### Reconcile native memory stores and shared rules
 
 - Preserve Codex's native recursive Markdown store under the resolved machine key, without

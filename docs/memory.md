@@ -48,6 +48,23 @@ leave a pointer in the entry document when you move something.
 Not knowing this produces the worst version of the mistake: "I organized my memory and the
 agent got worse", with no obvious connection between the two.
 
+## How to work with the person is not memory
+
+A runtime's memory is loaded only by the runtime that wrote it. A correction such as "stop
+asking me to confirm every step" written into Claude's memory never reaches Codex, and it
+is gone again when the person signs in with another account. The memory still exists in
+the mirror; nothing loads it.
+
+So rules about working with this person go in the AI vault's `user-rules.md`, which every
+runtime is told to read at session start (`-Mode Initialize` seeds it and never overwrites
+it). Corrections are edited there when they are made, not saved to memory and moved later.
+
+| What | Where |
+|---|---|
+| How agents should work with this person | `user-rules.md` in the AI vault |
+| What is known and decided | the human vault |
+| What one runtime learned and has not verified | that runtime's memory, mirrored here |
+
 ## Do not hand-edit the mirror
 
 The mirrored folder is kept in step with local agent memory by a three-way comparison. Edit

@@ -70,6 +70,7 @@ organization's policy. DOTORI does not inspect, filter, or authorize content for
 | Skills | One shared Markdown source publishes to Claude Code, Codex, and Antigravity's verified workspace skill path. |
 | Agent definitions | Claude Markdown definitions are the source; DOTORI converts them to Codex TOML. Antigravity has no verified agent-definition convention, so DOTORI deliberately does not invent one. |
 | Rules | Opt-in sources can publish to Codex `AGENTS.md` and Antigravity `GEMINI.md`; existing local rules are otherwise left alone. |
+| Working with you | `user-rules.md` holds how agents should work with you. Every runtime reads it at session start, so a correction given to one model applies to the others and survives an account change. Seeded once, never overwritten. |
 | Claude memory | The selected primary Claude memory store is reconciled between machines with a three-way comparison. |
 | Codex memory | The native Markdown tree is preserved in a machine-scoped archive. DOTORI does **not** claim it becomes portable cross-runtime context. |
 
