@@ -309,6 +309,12 @@ looks like coverage and is worse than an obvious hole.
 
 **Report coverage per runtime.** One aggregate number hides a runtime receiving nothing.
 
+Rules files are the one asset published only on request. A runtime's rules file is written
+only when its source exists under `source/` (`claude-CLAUDE.md`, `codex-AGENTS.md`,
+`antigravity-GEMINI.md`); with no source, the local file is left alone and no router is
+invented. For Claude and Codex a write happens only when the content differs, and the file
+it replaces is backed up first.
+
 ---
 
 ## 7. Log

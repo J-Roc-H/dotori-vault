@@ -1056,6 +1056,28 @@ if ($hasCodex -and (Test-Path -LiteralPath $codexRulesSource)) {
     }
 }
 
+# Same rule for Claude's global router. Without it the shared source is kept in step by
+# hand, and a second machine never receives a change unless someone copies it there.
+# The shared file is the source; ~/.claude/CLAUDE.md is the published copy.
+$claudeRulesPublished = $false
+$claudeRulesSource = Join-Path $shared 'source\claude-CLAUDE.md'
+if ((Test-Path -LiteralPath $ClaudeHome) -and (Test-Path -LiteralPath $claudeRulesSource)) {
+    $claudeRulesOut = Join-Path $ClaudeHome 'CLAUDE.md'
+    $claudeRulesText = [IO.File]::ReadAllText($claudeRulesSource, [Text.Encoding]::UTF8)
+    $currentClaudeRules = if (Test-Path -LiteralPath $claudeRulesOut) {
+        [IO.File]::ReadAllText($claudeRulesOut, [Text.Encoding]::UTF8)
+    } else { $null }
+    if ($currentClaudeRules -cne $claudeRulesText) {
+        if ($null -ne $currentClaudeRules) {
+            $claudeRulesBackup = Join-Path $backupRoot (Get-Date -Format 'yyyyMMdd-HHmmss')
+            Ensure-Dir $claudeRulesBackup
+            Backup-File $claudeRulesOut $claudeRulesBackup
+        }
+        Write-Utf8 $claudeRulesOut $claudeRulesText
+        $claudeRulesPublished = $true
+    }
+}
+
 # Memory moves in both directions. The previous one-way force-copy meant whichever
 # machine synced last silently overwrote the other machine's memories, and gave a new
 # machine no way to receive anything. Same three-way comparison the agents/skills use.
@@ -1391,6 +1413,7 @@ $log = @("# AI shared sync log", "", (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), "
     "Claude memory archives: $($memSkipped.Count) project(s), pushed $archivePushed / pulled $archivePulled / normalized $archiveNormalized",
     "Codex memory: pushed $($codexResult.Pushed) / pulled $($codexResult.Pulled) / normalized $($codexResult.Normalized) / conflicts $($codexResult.Conflicts.Count)",
     "Codex AGENTS.md: $(if ($codexRulesPublished) { 'republished' } else { 'unchanged or no shared source' })",
+    "Claude CLAUDE.md: $(if ($claudeRulesPublished) { 'republished' } else { 'unchanged or no shared source' })",
     "Memory: pushed $memPushed / pulled $memPulled / normalized $memNormalized / conflicts $($memConflicts.Count)",
     "Machine: $machine",
     "Conflicts: $($conflicts.Count)",

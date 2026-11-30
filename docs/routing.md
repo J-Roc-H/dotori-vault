@@ -47,6 +47,12 @@ the ones outside the working directory are never loaded, so they become document
 describe behavior nobody gets. Keep a single router at a path the runtime always reads,
 and let it point outward.
 
+Keep that router's source in the AI vault, not in the runtime home. DOTORI publishes
+`source/claude-CLAUDE.md` to `~/.claude/CLAUDE.md` and `source/codex-AGENTS.md` to
+`~/.codex/AGENTS.md`, only when that source exists, backing up the previous file and
+rewriting nothing when the content already matches. A router kept in step by hand drifts:
+the second machine never receives the edit, and nothing reports that it did not.
+
 ## Domain guides
 
 One per domain, describing how work in that domain is done and routing further if the

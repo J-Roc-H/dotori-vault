@@ -7,6 +7,16 @@ history contains private material. What is preserved is the order and the reason
 
 First public extraction. Nothing has been released yet.
 
+### Publish the Claude router from the vault
+
+- `source/claude-CLAUDE.md`, when present, is published to `~/.claude/CLAUDE.md`. Same rules
+  as the Codex `AGENTS.md`: no source means the local file is left alone, identical content
+  is not rewritten, and the previous file is backed up before a change. The log reports
+  `Claude CLAUDE.md: republished` or `unchanged or no shared source`.
+- Why: Codex and Antigravity rules were published, Claude's were not. A router kept in step
+  by hand never reached a second machine, and nothing reported that it had not.
+- Documented in the README, `docs/routing.md`, `docs/spec.md` section 6 and `docs/upgrading.md`.
+
 ### One rules file for how agents work with you
 
 - `-Mode Initialize` seeds `user-rules.md` beside `shared-rules.md`, and never overwrites it
