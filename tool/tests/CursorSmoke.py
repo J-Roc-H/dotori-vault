@@ -29,7 +29,9 @@ with tempfile.TemporaryDirectory(prefix='dotori-cursor-') as tmp:
     assert not source.exists() and not target.exists() and not state.exists()
     call('Install')
     assert source.is_file() and target.is_file() and state.is_file()
-    assert str(vault) in target.read_text(encoding='utf-8')
+    prefix = 'The shared vault is '
+    vault_line = next(line for line in target.read_text(encoding='utf-8').splitlines() if line.startswith(prefix))
+    assert Path(vault_line[len(prefix):-1]).samefile(vault), vault_line
     assert '{{DOTORI_VAULT_ROOT}}' in source.read_text(encoding='utf-8')
     initial = target.read_bytes()
     target_time, state_time = target.stat().st_mtime_ns, state.stat().st_mtime_ns
@@ -45,7 +47,8 @@ with tempfile.TemporaryDirectory(prefix='dotori-cursor-') as tmp:
     call('Install', expected=1)
     assert '{{DOTORI_HUMAN_VAULT_ROOT}}' not in target.read_text(encoding='utf-8')
     call('Install', human=human)
-    assert str(human) in target.read_text(encoding='utf-8')
+    human_line = next(line for line in target.read_text(encoding='utf-8').splitlines() if line.startswith('Human: '))
+    assert Path(human_line.removeprefix('Human: ')).samefile(human), human_line
     target.write_text('user edited', encoding='utf-8')
     source.write_text(source.read_text(encoding='utf-8') + '\nLater update.\n', encoding='utf-8')
     call('Install', expected=1, human=human)
