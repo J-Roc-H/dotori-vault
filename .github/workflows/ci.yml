@@ -30,6 +30,10 @@ jobs:
           $config.Run.Exit = $true
           Invoke-Pester -Configuration $config
 
+      - name: Test the optional Cursor installer
+        shell: powershell
+        run: python tool/tests/CursorSmoke.py
+
       - name: Lint
         shell: powershell
         run: |

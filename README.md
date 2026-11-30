@@ -8,6 +8,11 @@ publishes them to the formats each runtime expects. It also keeps the shared vau
 plain Markdown, keeps its local Git metadata *outside* the cloud-synced folder, and
 stops on a real memory conflict instead of silently picking a winner.
 
+Cursor can use the same vault through the optional Windows Cursor rule installer.
+Cursor's local editor can also discover compatible Claude/Codex skills and Claude
+subagents; actual discovery depends on Cursor's version and settings. This does not
+add Cursor conversation, memory, CLI or cloud-agent synchronization.
+
 No API. No database. No service. No daemon. No `.git` directory inside the synced vault.
 
 [Try the safe 10-minute demo](docs/quickstart.md) ·
@@ -41,7 +46,7 @@ tools than DOTORI does and is the better general-purpose choice.
 |---|---|---|
 | Primary transport between machines | A folder you already sync | Git-managed source and pull/clone workflow |
 | Shipped platform | Windows PowerShell 5.1 | Windows, macOS, Linux |
-| Runtime coverage | Claude Code, Codex, selected Antigravity paths | Broad multi-tool coverage |
+| Runtime coverage | Claude Code, Codex, selected Antigravity paths, optional local Cursor rules | Broad multi-tool coverage |
 | Shared source | Plain Markdown vault | Managed configuration/source directory |
 | Memory position | Conservative native-store reconciliation; real conflicts stop | Its README focuses on skills/resources rather than a DOTORI-style native-memory sync claim |
 | Best fit | A Windows personal setup with an approved synced folder and no required Git remote | Most multi-tool, team, or Git-based setups |
@@ -70,6 +75,7 @@ organization's policy. DOTORI does not inspect, filter, or authorize content for
 | Skills | One shared Markdown source publishes to Claude Code, Codex, and Antigravity's verified workspace skill path. |
 | Agent definitions | Claude Markdown definitions are the source; DOTORI converts them to Codex TOML. Antigravity has no verified agent-definition convention, so DOTORI deliberately does not invent one. |
 | Rules | Opt-in sources can publish to Codex `AGENTS.md` and Antigravity `GEMINI.md`; existing local rules are otherwise left alone. |
+| Cursor | An optional local installer publishes a short always-applied vault entry rule. Run it again after changing its shared source. Cursor's own compatibility loading supplies supported skills and subagents; they are not independently copied or verified by this installer. |
 | Working with you | `user-rules.md` holds how agents should work with you. Every runtime reads it at session start, so a correction given to one model applies to the others and survives an account change. Seeded once, never overwritten. |
 | Claude memory | The selected primary Claude memory store is reconciled between machines with a three-way comparison. |
 | Codex memory | The native Markdown tree is preserved in a machine-scoped archive. DOTORI does **not** claim it becomes portable cross-runtime context. |
@@ -81,6 +87,26 @@ conversation magically continue in another.
 
 For the exact store boundaries, see [docs/memory.md](docs/memory.md) and
 [docs/multi-machine.md](docs/multi-machine.md).
+
+### Connect the local Cursor editor
+
+After initializing the shared vault and opening Cursor at least once, first inspect
+the targets and then install the optional rule:
+
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "<repo>\tool\install-cursor.ps1" -VaultRoot "<synced-vault>" -Mode Report
+powershell -NoProfile -ExecutionPolicy Bypass -File "<repo>\tool\install-cursor.ps1" -VaultRoot "<synced-vault>" -Mode Install
+~~~
+
+The shared source is `source/cursor-rules.mdc`; edit it in the vault and rerun
+the installer after changing it. The local target is `~/.cursor/rules/dotori.mdc`.
+If the local rule was independently edited, installation stops without replacing it.
+This local file does not sync between machines: install it once on each machine.
+If the source uses `{{DOTORI_HUMAN_VAULT_ROOT}}`, pass `-HumanVaultRoot "<human-vault>"`
+or provide a machine-local `jroc-root.txt` in the DOTORI working area. Missing paths
+stop installation; the machine-specific path is not written into the shared source.
+Open Cursor's Customize view to verify which rules, skills and subagents it discovers.
+Actual agent behavior and model availability still require a separate test.
 
 ## See it safely before installing
 
