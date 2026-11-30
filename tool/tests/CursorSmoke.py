@@ -9,25 +9,25 @@ env['PSModulePath'] = str(Path(env['SYSTEMROOT']) / 'System32/WindowsPowerShell/
 with tempfile.TemporaryDirectory(prefix='dotori-cursor-') as tmp:
     root = Path(tmp)
     vault = root / 'shared vault' / '\ubcf4\ud2b8'
-    home = root / 'cursor'
+    workspace = root / 'cursor workspace'
     mirror = root / 'mirror'
     vault.mkdir(parents=True)
-    home.mkdir()
+    workspace.mkdir()
     (vault / 'shared-rules.md').write_text('shared', encoding='utf-8')
     (vault / 'user-rules.md').write_text('private', encoding='utf-8')
     def call(mode, expected=0, human=None):
         extra = ['-HumanVaultRoot', str(human)] if human else []
         p = subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script),
-            '-Mode', mode, '-VaultRoot', str(vault), '-CursorHome', str(home), '-MirrorRoot', str(mirror)] + extra,
+            '-Mode', mode, '-VaultRoot', str(vault), '-WorkspaceRoot', str(workspace), '-MirrorRoot', str(mirror)] + extra,
             capture_output=True, text=True, errors='replace', env=env)
         assert (p.returncode == 0) == (expected == 0), (p.stdout, p.stderr)
         return p
     source = vault / 'source/cursor-rules.mdc'
-    target = home / 'rules/dotori.mdc'
-    state = mirror / 'cursor-rule-state.json'
+    target = workspace / '.cursor/rules/dotori.mdc'
     call('Report')
-    assert not source.exists() and not target.exists() and not state.exists()
+    assert not source.exists() and not target.exists() and not mirror.exists()
     call('Install')
+    state, = mirror.glob('cursor-rule-*.json')
     assert source.is_file() and target.is_file() and state.is_file()
     prefix = 'The shared vault is '
     vault_line = next(line for line in target.read_text(encoding='utf-8').splitlines() if line.startswith(prefix))
@@ -56,7 +56,13 @@ with tempfile.TemporaryDirectory(prefix='dotori-cursor-') as tmp:
     assert b'Later update.' not in target.read_bytes()
     assert 'Later update.' in source.read_text(encoding='utf-8')
     absent = subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script),
-        '-Mode', 'Install', '-VaultRoot', str(vault), '-CursorHome', str(root / 'missing'), '-MirrorRoot', str(mirror)],
+        '-Mode', 'Install', '-VaultRoot', str(vault), '-WorkspaceRoot', str(root / 'missing'), '-MirrorRoot', str(mirror)],
         capture_output=True, text=True, errors='replace', env=env)
     assert absent.returncode != 0 and not (root / 'missing').exists()
-    print('PASS: report, Unicode paths, idempotence, source update, human vault, local edit conflict, missing Cursor')
+    default = subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script),
+        '-Mode', 'Install', '-VaultRoot', str(vault), '-HumanVaultRoot', str(human), '-MirrorRoot', str(mirror)],
+        capture_output=True, text=True, errors='replace', env=env)
+    assert default.returncode == 0, (default.stdout, default.stderr)
+    assert (vault / '.cursor/rules/dotori.mdc').is_file()
+    assert len(list(mirror.glob('cursor-rule-*.json'))) == 2
+    print('PASS: report, Unicode paths, idempotence, source update, human vault, local edit conflict, default and explicit workspace')

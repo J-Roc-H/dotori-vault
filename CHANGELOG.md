@@ -10,7 +10,7 @@ First public extraction. Nothing has been released yet.
 ### Optional local Cursor editor connection
 
 - Add a separate `tool/install-cursor.ps1` read-only report and installer for a small
-  shared-source Cursor rule. A changed local rule is preserved as a conflict.
+  shared-source Cursor workspace rule. A changed local rule is preserved as a conflict.
 - The rule directs Cursor to existing shared guidance; Cursor's own compatibility
   discovery can expose Claude/Codex skills and Claude subagents. This does not claim
   to synchronize Cursor memories, cloud environments, or actual model behavior.

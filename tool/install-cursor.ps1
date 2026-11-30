@@ -2,26 +2,21 @@
 param(
     [Parameter(Mandatory=$true)][string]$VaultRoot,
     [string]$HumanVaultRoot = '',
-    [string]$CursorHome = (Join-Path $env:USERPROFILE '.cursor'),
+    [string]$WorkspaceRoot = '',
     [string]$MirrorRoot = (Join-Path $env:USERPROFILE '.ai-shared-sync'),
     [ValidateSet('Report','Install')][string]$Mode = 'Report'
 )
 
 $ErrorActionPreference = 'Stop'
 $source = Join-Path $VaultRoot 'source\cursor-rules.mdc'
-$target = Join-Path $CursorHome 'rules\dotori.mdc'
-$state = Join-Path $MirrorRoot 'cursor-rule-state.json'
+if (-not $WorkspaceRoot) { $WorkspaceRoot = $VaultRoot }
+$target = Join-Path ([IO.Path]::GetFullPath($WorkspaceRoot)) '.cursor\rules\dotori.mdc'
 $token = '{{DOTORI_VAULT_ROOT}}'
 $humanToken = '{{DOTORI_HUMAN_VAULT_ROOT}}'
 if (-not (Test-Path -LiteralPath $VaultRoot -PathType Container)) { throw 'VaultRoot does not exist.' }
-if (-not (Test-Path -LiteralPath $CursorHome -PathType Container)) { throw 'CursorHome does not exist. Install and run Cursor first.' }
+if (-not (Test-Path -LiteralPath $WorkspaceRoot -PathType Container)) { throw 'WorkspaceRoot does not exist. Use the folder opened in Cursor.' }
 if (-not (Test-Path -LiteralPath (Join-Path $VaultRoot 'shared-rules.md') -PathType Leaf)) { throw 'The vault has no shared-rules.md. Initialize DOTORI first.' }
 if (-not (Test-Path -LiteralPath (Join-Path $VaultRoot 'user-rules.md') -PathType Leaf)) { throw 'The vault has no user-rules.md. Initialize DOTORI first.' }
-
-Write-Host "Shared source: $source"
-Write-Host "Cursor rule: $target"
-Write-Host "Local state: $state"
-if ($Mode -eq 'Report') { Write-Host 'Read-only report: no files written.'; return }
 
 $template = @'
 ---
@@ -41,6 +36,13 @@ function Hash-Bytes([byte[]]$bytes) {
     try { return ([BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-','') }
     finally { $sha.Dispose() }
 }
+$stateKey = Hash-Bytes ([Text.Encoding]::UTF8.GetBytes($target.ToUpperInvariant()))
+$state = Join-Path $MirrorRoot ('cursor-rule-' + $stateKey + '.json')
+Write-Host "Shared source: $source"
+Write-Host "Cursor workspace rule: $target"
+Write-Host "Local state: $state"
+if ($Mode -eq 'Report') { Write-Host 'Read-only report: no files written.'; return }
+
 function Write-Atomic([string]$path, [byte[]]$bytes, [bool]$allowReplace, [string]$expectedHash = '') {
     $dir = Split-Path -Parent $path
     [IO.Directory]::CreateDirectory($dir) | Out-Null
@@ -97,4 +99,4 @@ if (-not $saved -or $saved.target -ne [IO.Path]::GetFullPath($target) -or
     $record = @{ target = [IO.Path]::GetFullPath($target); source = [IO.Path]::GetFullPath($source); hash = $newHash } | ConvertTo-Json
     Write-Atomic $state ($utf8.GetBytes($record + "`n")) ([bool]$stateHash) $stateHash
 }
-Write-Host 'Cursor rule installed and verified. Skill and subagent discovery depends on Cursor compatibility settings.'
+Write-Host 'Cursor workspace rule installed. Open the workspace in Cursor and check Customize > Rules.'
