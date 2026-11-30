@@ -25,9 +25,10 @@ See [../docs/candidates.md](../docs/candidates.md).
 
 ## Rules
 
-**Memory is not knowledge.** An agent's memory records what it learned about working with
-you — including things not yet verified. The human vault records what is settled. Keeping
-them apart is what lets you trust one of them.
+**Memory is not knowledge.** An agent's memory records what it learned — including things
+not yet verified. The human vault records what is settled. Keeping them apart is what lets
+you trust one of them. Rules for how agents work with you are neither: they live in the AI
+vault's `user-rules.md`, which every runtime reads (see [../docs/memory.md](../docs/memory.md)).
 
 **Promotion is one-way and human-approved.** Agents never write into the human vault
 directly, and never set a memory's `promotedTo` on their own. That field records where a

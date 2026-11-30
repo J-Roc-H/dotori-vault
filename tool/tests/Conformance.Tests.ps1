@@ -409,6 +409,23 @@ You verify. You do not implement.
         $text | Should -Match 'tools = \["Read", "Glob", "Grep"\]'
     }
 
+    It 'seeds user-rules.md once and never overwrites the maintained copy' {
+        # The file every runtime reads for how to work with this person. A re-run of
+        # Initialize that reseeded it would silently erase every correction made since.
+        $w = Register-Workspace (New-Workspace)
+        Invoke-Sync $w.A $w.Vault 'Initialize'
+
+        $path = Join-Path $w.Vault 'user-rules.md'
+        $path | Should -Exist
+        [IO.File]::ReadAllText($path) | Should -Match '## How to edit this file'
+        [IO.File]::ReadAllText((Join-Path $w.Vault 'shared-rules.md')) | Should -Match 'user-rules\.md'
+
+        $maintained = "# Working with this person`n`n## Questions`n`n- Ask only at real forks.`n"
+        [IO.File]::WriteAllText($path, $maintained, (New-Object System.Text.UTF8Encoding($false)))
+        Invoke-Sync $w.A $w.Vault 'Initialize'
+        [IO.File]::ReadAllText($path) | Should -Be $maintained
+    }
+
     It 'skips a missing runtime instead of failing the run (invariant 6)' {
         $w = Register-Workspace (New-Workspace)
         Remove-Item -LiteralPath $w.A.CodexHome -Recurse -Force

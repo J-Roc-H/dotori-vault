@@ -74,5 +74,10 @@ current version. A summary from an earlier session describes the file as it was.
 eventually, and nothing tells you which one is stale. Give every rule exactly one owner
 and link to it.
 
+**Read the user rules before routing.** How to work with this person does not depend on
+the domain, so it is not in any domain guide: it is the AI vault's `user-rules.md`, read
+at session start by every runtime. Have the router point at it, and when the person
+corrects how an agent works, correct that file — see [memory.md](memory.md).
+
 **Route before reading, not after.** Deciding the domain first is what keeps the context
 small. Reading first and classifying afterwards has already spent what routing saves.
