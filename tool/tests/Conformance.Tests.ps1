@@ -278,6 +278,64 @@ Describe 'Shared Codex rules publication' {
     }
 }
 
+Describe 'Shared Claude router publication' {
+    It 'leaves an existing Claude router alone when there is no shared source' {
+        $w = Register-Workspace (New-Workspace)
+        $out = Join-Path $w.A.ClaudeHome 'CLAUDE.md'
+        [IO.File]::WriteAllText($out, 'my router')
+        Invoke-Sync $w.A $w.Vault
+        [IO.File]::ReadAllText($out) | Should -Be 'my router'
+        (Get-SyncLog $w.A $w.Vault) | Should -Match 'Claude CLAUDE.md: unchanged or no shared source'
+    }
+
+    It 'publishes from an explicit source, skips identical content, and backs up on change' {
+        $w = Register-Workspace (New-Workspace)
+        $sourceDir = Join-Path $w.Vault 'source'
+        New-Item -ItemType Directory -Path $sourceDir -Force | Out-Null
+        $source = Join-Path $sourceDir 'claude-CLAUDE.md'
+        $out = Join-Path $w.A.ClaudeHome 'CLAUDE.md'
+        $backupDir = Join-Path $w.A.Mirror 'backups'
+        [IO.File]::WriteAllText($source, 'shared router v1')
+        [IO.File]::WriteAllText($out, 'previous router')
+
+        Invoke-Sync $w.A $w.Vault
+        [IO.File]::ReadAllText($out) | Should -Be 'shared router v1'
+        (Get-SyncLog $w.A $w.Vault) | Should -Match 'Claude CLAUDE.md: republished'
+        $backups = @(Get-ChildItem -LiteralPath $backupDir -Filter CLAUDE.md -Recurse)
+        $backups.Count | Should -Be 1
+        [IO.File]::ReadAllText($backups[0].FullName) | Should -Be 'previous router'
+
+        $stamp = (Get-Item -LiteralPath $out).LastWriteTimeUtc
+        Invoke-Sync $w.A $w.Vault
+        (Get-Item -LiteralPath $out).LastWriteTimeUtc | Should -Be $stamp
+        (Get-SyncLog $w.A $w.Vault) | Should -Match 'Claude CLAUDE.md: unchanged or no shared source'
+        @(Get-ChildItem -LiteralPath $backupDir -Filter CLAUDE.md -Recurse).Count | Should -Be 1
+
+        Start-Sleep -Seconds 1   # backup folders are named to the second
+        [IO.File]::WriteAllText($source, 'shared router v2')
+        Invoke-Sync $w.A $w.Vault
+        [IO.File]::ReadAllText($out) | Should -Be 'shared router v2'
+        $texts = @(Get-ChildItem -LiteralPath $backupDir -Filter CLAUDE.md -Recurse |
+            ForEach-Object { [IO.File]::ReadAllText($_.FullName) })
+        $texts | Should -Contain 'shared router v1'
+    }
+
+    It 'publishes into a fresh Claude home with no previous router and no backup' {
+        $w = Register-Workspace (New-Workspace)
+        $sourceDir = Join-Path $w.Vault 'source'
+        New-Item -ItemType Directory -Path $sourceDir -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $sourceDir 'claude-CLAUDE.md'), 'shared router')
+        $out = Join-Path $w.A.ClaudeHome 'CLAUDE.md'
+        if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Force }
+        Invoke-Sync $w.A $w.Vault
+        [IO.File]::ReadAllText($out) | Should -Be 'shared router'
+        $backupDir = Join-Path $w.A.Mirror 'backups'
+        if (Test-Path -LiteralPath $backupDir) {
+            @(Get-ChildItem -LiteralPath $backupDir -Filter CLAUDE.md -Recurse).Count | Should -Be 0
+        }
+    }
+}
+
 Describe 'Conformance: propagation' {
     It 'carries a single-character edit from one machine to the other' {
         $w = Register-Workspace (New-Workspace)

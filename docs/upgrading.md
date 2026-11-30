@@ -22,8 +22,9 @@ specific project. The local pin is remembered across hook runs. Other local Clau
 and the native Codex Markdown tree receive separate machine-scoped namespaces, as defined
 in [memory.md](memory.md). No other machine's native Codex index is imported.
 
-Rule publication is opt-in by the presence of `source/codex-AGENTS.md`. Existing Codex rules
-are backed up before replacement; delete that shared source if publication is not wanted.
+Rule publication is opt-in by the presence of `source/codex-AGENTS.md` or
+`source/claude-CLAUDE.md`. Existing Codex and Claude rules are backed up before replacement;
+delete that shared source if publication is not wanted.
 The tool does not ship the author's rules.
 
 Atomic document writes no longer fall back to in-place copying. An unsupported filesystem
