@@ -12,7 +12,7 @@
 # would silently bind to the wrong slot (-KeepBackups landing in -VaultRoot).
 [CmdletBinding()]
 param(
-    [ValidateSet('Initialize', 'Sync', 'Report')][string]$Mode = 'Sync',
+    [ValidateSet('Initialize', 'Sync', 'Report', 'Recall')][string]$Mode = 'Sync',
     [string]$VaultRoot,
     [string]$ClaudeRoot,
     [string]$ClaudeHome,
@@ -27,7 +27,9 @@ param(
     [string]$MachineKey,
     [int]$StaleHandoffDays,
     [int]$KeepBackups,
-    [string]$MemoryProject
+    [string]$MemoryProject,
+    [string]$Query,
+    [ValidateRange(1, 100)][int]$Limit
 )
 
 $real = Join-Path $PSScriptRoot 'scripts\sync-ai-shared.ps1'

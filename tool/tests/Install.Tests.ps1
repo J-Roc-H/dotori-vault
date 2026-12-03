@@ -268,3 +268,65 @@ Describe 'The install procedure in README.md, performed literally' {
             Should -Match 'Memory: pushed 0 / pulled 0 / normalized 0 / conflicts 0'
     }
 }
+
+Describe 'The installed memory library' {
+    It 'seeds a path from the library through a topic to user rules' {
+        $m = Register-Install (New-FreshMachine)
+        Install-Documented $m 'Initialize'
+        $lib = Join-Path $m.Vault 'memory\library'
+        (Get-Content (Join-Path $lib 'README.md') -Raw) | Should -Match 'topics/README\.md'
+        (Get-Content (Join-Path $lib 'topics\README.md') -Raw) | Should -Match 'collaboration\.md'
+        (Get-Content (Join-Path $lib 'topics\collaboration.md') -Raw) | Should -Match '\.\./\.\./\.\./user-rules\.md'
+        (Get-Content (Join-Path $m.Vault 'user-rules.md') -Raw) |
+            Should -Match 'memory/library/topics/collaboration\.md'
+        (Join-Path $lib 'archive\README.md') | Should -Exist
+        @(& (Join-Path $m.Vault 'sync-ai-shared.ps1') -Mode Recall -VaultRoot $m.Vault -Query 'topic').Count |
+            Should -Be 0
+    }
+
+    It 'adds missing guides and preserves edited rules and memories during Initialize' {
+        $m = Register-Install (New-FreshMachine)
+        $lib = Join-Path $m.Vault 'memory\library'
+        $note = Join-Path $lib 'notes\sample.md'
+        $rule = Join-Path $m.Vault 'user-rules.md'
+        $guide = Join-Path $lib 'README.md'
+        $history = Join-Path $m.Vault 'memory\archive\sample.md'
+        New-Item -ItemType Directory (Split-Path $note), (Split-Path $history) -Force | Out-Null
+        $originals = @{}
+        $originals[$rule] = '# Edited user rules'
+        $originals[$guide] = '# Edited library guide'
+        $originals[$note] = "---`ntype: library-reading`n---`n# Sample note"
+        $originals[$history] = '# Existing historical memory'
+        foreach ($path in $originals.Keys) { [IO.File]::WriteAllText($path, $originals[$path]) }
+
+        Install-Documented $m 'Initialize'
+
+        foreach ($path in $originals.Keys) {
+            [IO.File]::ReadAllText($path) | Should -BeExactly $originals[$path]
+        }
+        (Join-Path $lib 'topics\collaboration.md') | Should -Exist
+    }
+
+    It 'recalls only opted-in current notes and makes no writes' {
+        $m = Register-Install (New-FreshMachine)
+        Install-Documented $m 'Initialize'
+        $lib = Join-Path $m.Vault 'memory\library'
+        $body = "# Sample checklist`n`nOpen the sample checklist before packing."
+        $optIn = "---`ntype: library-reading`n---`n"
+        [IO.File]::WriteAllText((Join-Path $lib 'notes\sample.md'), ($optIn + $body))
+        [IO.File]::WriteAllText((Join-Path $lib 'notes\untagged.md'), $body)
+        [IO.File]::WriteAllText((Join-Path $lib 'notes\retired.md'),
+            ("---`ntype: library-reading`nstatus: archived`n---`n" + $body))
+        [IO.File]::WriteAllText((Join-Path $lib 'archive\sample.md'), ($optIn + $body))
+        [IO.File]::WriteAllText((Join-Path $m.Vault 'memory\claude-handoff\sample.md'), ($optIn + $body))
+        $log = Join-Path $m.Vault 'sync\sync-log-FRESH-1.md'
+        $before = (Get-FileHash -LiteralPath $log).Hash
+
+        $hits = @(& (Join-Path $m.Vault 'sync-ai-shared.ps1') -Mode Recall -VaultRoot $m.Vault -Query 'CHECKLIST sample')
+
+        $hits.Count | Should -Be 1
+        $hits[0].Path | Should -Be 'memory/library/notes/sample.md'
+        $hits[0].Title | Should -Be 'Sample checklist'
+        (Get-FileHash -LiteralPath $log).Hash | Should -Be $before
+    }
+}

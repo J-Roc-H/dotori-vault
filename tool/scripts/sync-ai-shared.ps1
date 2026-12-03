@@ -8,7 +8,7 @@ param(
     # Report writes nothing at all. It resolves every path, detects which runtimes are
     # present, and prints exactly what Initialize would touch - including the settings
     # files it would edit and the hook line it would add. Run it first.
-    [ValidateSet('Initialize','Sync','Report')][string]$Mode = 'Sync',
+    [ValidateSet('Initialize','Sync','Report','Recall')][string]$Mode = 'Sync',
     [string]$VaultRoot = (Join-Path $env:USERPROFILE 'iCloudDrive\iCloud~md~obsidian\Vault_AI'),
     [string]$ClaudeRoot = (Join-Path $env:USERPROFILE 'Documents\Claude'),
     [string]$ClaudeHome = (Join-Path $env:USERPROFILE '.claude'),
@@ -59,10 +59,58 @@ param(
     [int]$StaleHandoffDays = 14,
     [int]$KeepBackups = 3,
     # Pin the primary Claude project. Otherwise the newest memory FILE is selected.
-    [string]$MemoryProject = ''
+    [string]$MemoryProject = '',
+    [string]$Query,
+    [ValidateRange(1, 100)][int]$Limit = 5
 )
 
 $ErrorActionPreference = 'Stop'
+
+function Assert-LibraryPathLocal([string]$Path) {
+    if ((Test-Path -LiteralPath $Path) -and (Get-Item -LiteralPath $Path -Force).LinkType) {
+        throw 'Memory library paths must not use a symbolic link or junction.'
+    }
+}
+
+if ($Mode -eq 'Recall') {
+    if ([string]::IsNullOrWhiteSpace($Query)) { throw 'Recall requires a non-empty -Query.' }
+    if (-not (Test-Path -LiteralPath $VaultRoot -PathType Container)) {
+        throw "Vault does not exist: $VaultRoot"
+    }
+    $notes = $VaultRoot
+    foreach ($folder in @('memory', 'library', 'notes')) {
+        $notes = Join-Path $notes $folder
+        if (-not (Test-Path -LiteralPath $notes -PathType Container)) { exit 0 }
+        # Cloud placeholders can be reparse points. Only reject paths that redirect
+        # enumeration to another tree, not ordinary cloud-synced folders.
+        Assert-LibraryPathLocal $notes
+    }
+    $terms = $Query.Trim() -split '\s+' | Select-Object -Unique
+    $results = foreach ($note in Get-ChildItem -LiteralPath $notes -File -Filter '*.md') {
+        if ($note.LinkType -or $note.Extension -ine '.md') { continue }
+        $text = [IO.File]::ReadAllText($note.FullName, [Text.Encoding]::UTF8)
+        $header = [regex]::Match($text, '\A---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|\z)')
+        if (-not $header.Success) { continue }
+        $fields = $header.Groups[1].Value
+        if ($fields -notmatch '(?m)^type:[ \t]*library-reading[ \t]*\r?$') { continue }
+        if ($fields -match '(?m)^[ \t]*status:[ \t]*[''"]?(archived|retired|superseded|rejected|capture|candidate|draft|pending)\b') { continue }
+        $body = $text.Substring($header.Length)
+        $heading = [regex]::Match($body, '(?m)^#[ \t]+([^\r\n]+)')
+        $title = if ($heading.Success) { $heading.Groups[1].Value.Trim() } else { $note.BaseName }
+        $score = 0
+        foreach ($term in $terms) {
+            if ($title.IndexOf($term, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $score += 2 }
+            elseif ($body.IndexOf($term, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $score++ }
+            else { $score = 0; break }
+        }
+        if ($score) {
+            [pscustomobject]@{ Title = $title; Path = 'memory/library/notes/' + $note.Name; Score = $score }
+        }
+    }
+    $results | Sort-Object -Property @{Expression = 'Score'; Descending = $true}, Path | Select-Object -First $Limit
+    exit 0
+}
+
 $shared = $VaultRoot
 $agents = Join-Path $shared 'agents'
 $skills = Join-Path $shared 'skills'
@@ -924,6 +972,7 @@ if ($Mode -eq 'Report') {
 
     Write-Host 'Inside the vault' -ForegroundColor Cyan
     Write-Host '  agents\, skills\, memory\, sync\ are created if absent.'
+    Write-Host '  Missing memory library guides are seeded; existing notes and guides are retained.'
     Write-Host '  Your existing agents and skills are copied in from the runtime homes above,'
     Write-Host '  and from then on the vault is the source: a local edit to a published copy'
     Write-Host '  is overwritten on the next run. Edit the vault copy, not the runtime copy.'
@@ -973,6 +1022,70 @@ if ($Mode -eq 'Initialize') {
         Copy-Item -LiteralPath $shared -Destination (Join-Path $backup $vaultName) -Recurse -Force
     }
     Ensure-Dir $agents; Ensure-Dir $skills; Ensure-Dir $memory
+    $libraryGuides = [ordered]@{
+        'README.md' = @'
+# Memory library
+
+Browse [topics](topics/README.md) to reach notes and their sources. Keep searchable
+reading notes in [notes](notes/README.md) and historical material in
+[archive](archive/README.md).
+'@
+        'topics/README.md' = @'
+# Topics
+
+- [Collaboration](collaboration.md)
+
+Add a subject when it gives readers a distinct choice of notes. Link an existing note
+from multiple topics when it answers more than one question.
+'@
+        'topics/collaboration.md' = @'
+# Collaboration
+
+Current decisions about working together belong in [user rules](../../../user-rules.md).
+Add links here to [reading notes](../notes/README.md) that explain the evidence for
+a specific rule. Each note should link back to the applicable rule heading and
+to its source.
+'@
+        'notes/README.md' = @'
+# Reading notes
+
+Put each searchable note directly in this folder. Start it with:
+
+```yaml
+---
+type: library-reading
+---
+```
+
+Give the note a descriptive title. Link the relevant [user rules](../../../user-rules.md)
+heading or other current guidance, and link the original evidence. Add this note to
+a [topic](../topics/README.md).
+'@
+        'archive/README.md' = @'
+# Archive
+
+Keep historical and superseded notes here. Recall does not search this folder.
+Link to a relevant archived record from a reading note when it explains a decision.
+'@
+    }
+    $libraryRoot = Join-Path $shared 'memory\library'
+    Assert-LibraryPathLocal (Join-Path $shared 'memory')
+    Assert-LibraryPathLocal $libraryRoot
+    foreach ($relative in $libraryGuides.Keys) {
+        $guide = Join-Path $libraryRoot $relative
+        Assert-LibraryPathLocal (Split-Path -Parent $guide)
+        if (Test-Path -LiteralPath $guide) { continue }
+        Ensure-Dir (Split-Path -Parent $guide)
+        try {
+            $stream = [IO.File]::Open($guide, [IO.FileMode]::CreateNew)
+            try {
+                $bytes = [Text.Encoding]::UTF8.GetBytes($libraryGuides[$relative] + [Environment]::NewLine)
+                $stream.Write($bytes, 0, $bytes.Length)
+            } finally { $stream.Dispose() }
+        } catch [IO.IOException] {
+            if (-not (Test-Path -LiteralPath $guide -PathType Leaf)) { throw }
+        }
+    }
     Copy-Tree (Join-Path $ClaudeHome 'agents') $agents
     if ($hasClaudeRoot) { Copy-Tree (Join-Path $ClaudeRoot '.claude\skills') $skills }
     Copy-Tree (Join-Path $ClaudeHome 'skills') $skills
@@ -1012,6 +1125,7 @@ This folder is the shared knowledge layer for Claude Code and Codex.
 # Working with this person
 
 Every agent reads this at session start, whichever model or account it runs under.
+Find the reasons for individual rules under [collaboration](memory/library/topics/collaboration.md).
 
 ## How to edit this file
 

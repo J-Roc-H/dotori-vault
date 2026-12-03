@@ -10,6 +10,14 @@ beginning and not the middle.
 The changes below preserve existing memory files. New native-memory namespaces are
 additive; no lifecycle or promotion field is migrated automatically.
 
+## Add the memory library
+
+Replace both tool files together and run `-Mode Initialize` once. Initialize creates
+only missing library guides and preserves existing guides, reading notes and
+`user-rules.md`. It does not move established memory into the library. Link an existing
+rule to a topic when you want to bring its evidence into the new navigation.
+See [Memory library and Recall](memory.md#memory-library-and-recall).
+
 ## Native-memory and rules additions
 
 Replace both tool files together, then run `Report` before the first `Sync`. The manifest

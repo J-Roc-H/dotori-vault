@@ -73,6 +73,7 @@ organization's policy. DOTORI does not inspect, filter, or authorize content for
 | Working with you | `user-rules.md` holds how agents should work with you. A rules source that carries a `{{USER_RULES}}` line receives its full text at every sync, so a correction given to one model reaches the others and survives an account change. Seeded once, never overwritten. |
 | Claude memory | The selected primary Claude memory store is reconciled between machines with a three-way comparison. |
 | Codex memory | The native Markdown tree is preserved in a machine-scoped archive. DOTORI does **not** claim it becomes portable cross-runtime context. |
+| Memory library | Browse topics in the AI vault, follow a note to its source, or search registered reading notes on demand with `-Mode Recall`. |
 
 DOTORI does **not** sync conversation transcripts, resume an unfinished session, decide which
 memory an agent should inject into context, or automatically merge a real conflict. It
