@@ -7,6 +7,28 @@ history contains private material. What is preserved is the order and the reason
 
 First public extraction. Nothing has been released yet.
 
+### Check that each runtime actually received the install
+
+- A `{{USER_RULES}}` line in `source/codex-AGENTS.md` or `source/antigravity-GEMINI.md` is
+  replaced by the text of `user-rules.md` when published (its title dropped, headings moved
+  down a level); `{{USER_RULES_STAMP}}` gives its name and modification time.
+- Antigravity rules are published as a global user plugin,
+  `<AntigravityHome>/plugins/dotori/` (`plugin.json`, `rules/AGENTS.md`), and skills are
+  copied into the same plugin. `-AntigravityHome` now defaults to `~/.gemini/config`. Written
+  only when the content changes, previous copy backed up; the log reports
+  `Antigravity plugin: published`, `unchanged or no shared source` or `not installed`.
+- `-Mode Initialize` ends with an install check, printed last and appended to the log:
+  `[OK]` / `[TODO]` / `[CHECK]` per runtime, then `Nothing left to do.` or a count. It asks a
+  local Codex for its hook list (read-only, `app-server` `hooks/list`, with `CODEX_HOME` set to
+  `-CodexHome`) to report hooks that wait for approval.
+- Why: on the author's machine all three gaps were found only by blind tests, weeks after a
+  clean sync log. A line asking runtimes to read `user-rules.md` was followed by none of them.
+  `~/GEMINI.md` is a directory rule to Antigravity and was never loaded globally. Codex had
+  skipped an unapproved hook in every session without a message.
+- A `GEMINI.md` written by an older version is left in place and reported, not deleted.
+- Documented in the README (step 4), `docs/routing.md`, `docs/spec.md` section 6 and
+  `docs/upgrading.md`.
+
 ### Publish the Claude router from the vault
 
 - `source/claude-CLAUDE.md`, when present, is published to `~/.claude/CLAUDE.md`. Same rules

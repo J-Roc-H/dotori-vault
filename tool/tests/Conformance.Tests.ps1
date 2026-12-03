@@ -276,6 +276,103 @@ Describe 'Shared Codex rules publication' {
         Invoke-Sync $w.A $w.Vault
         [IO.File]::ReadAllText($out) | Should -Be 'my rules'
     }
+
+    It 'puts the text of user-rules.md where the source has {{USER_RULES}}' {
+        # A line telling a runtime to read user-rules.md was not followed in blind tests;
+        # the text it receives at session start was. The body nests under the host section.
+        $w = Register-Workspace (New-Workspace)
+        $sourceDir = Join-Path $w.Vault 'source'
+        New-Item -ItemType Directory -Path $sourceDir -Force | Out-Null
+        $utf8 = New-Object System.Text.UTF8Encoding($false)
+        [IO.File]::WriteAllText((Join-Path $w.Vault 'user-rules.md'), "# Working with this person`n`n## Questions`n`n- Ask only at real forks.`n", $utf8)
+        [IO.File]::WriteAllText((Join-Path $sourceDir 'codex-AGENTS.md'), "# Rules`n`n## Person`n`n> from {{USER_RULES_STAMP}}`n`n{{USER_RULES}}`n", $utf8)
+        Invoke-Sync $w.A $w.Vault
+        $text = [IO.File]::ReadAllText((Join-Path $w.A.CodexHome 'AGENTS.md'))
+        $text | Should -Match '(?m)^### Questions'
+        $text | Should -Match 'Ask only at real forks\.'
+        $text | Should -Match '> from user-rules\.md \('
+        $text | Should -Not -Match '\{\{USER_RULES'
+        $text | Should -Not -Match '(?m)^# Working with this person'
+    }
+}
+
+Describe 'Antigravity rules publication' {
+    It 'publishes a global plugin, skips identical content, and backs up on change' {
+        $w = Register-Workspace (New-Workspace)
+        $sourceDir = Join-Path $w.Vault 'source'
+        New-Item -ItemType Directory -Path $sourceDir -Force | Out-Null
+        $source = Join-Path $sourceDir 'antigravity-GEMINI.md'
+        $plugin = Join-Path $w.A.Antigrav 'plugins\dotori'
+        $out = Join-Path $plugin 'rules\AGENTS.md'
+        $backupDir = Join-Path $w.A.Mirror 'backups'
+        [IO.File]::WriteAllText($source, 'agy rules v1')
+
+        Invoke-Sync $w.A $w.Vault
+        (Join-Path $plugin 'plugin.json') | Should -Exist
+        [IO.File]::ReadAllText((Join-Path $plugin 'plugin.json')) | Should -Match '"name": "dotori"'
+        [IO.File]::ReadAllText($out) | Should -Be 'agy rules v1'
+        (Get-SyncLog $w.A $w.Vault) | Should -Match 'Antigravity plugin: published'
+
+        $stamp = (Get-Item -LiteralPath $out).LastWriteTimeUtc
+        Invoke-Sync $w.A $w.Vault
+        (Get-Item -LiteralPath $out).LastWriteTimeUtc | Should -Be $stamp
+        (Get-SyncLog $w.A $w.Vault) | Should -Match 'Antigravity plugin: unchanged or no shared source'
+
+        Start-Sleep -Seconds 1   # backup folders are named to the second
+        [IO.File]::WriteAllText($source, 'agy rules v2')
+        Invoke-Sync $w.A $w.Vault
+        [IO.File]::ReadAllText($out) | Should -Be 'agy rules v2'
+        $texts = @(Get-ChildItem -LiteralPath $backupDir -Filter AGENTS.md -Recurse |
+            ForEach-Object { [IO.File]::ReadAllText($_.FullName) })
+        $texts | Should -Contain 'agy rules v1'
+    }
+
+    It 'leaves a GEMINI.md from an older version alone' {
+        # It may be hand-written. Nothing here can tell, so nothing here deletes it.
+        $w = Register-Workspace (New-Workspace)
+        $sourceDir = Join-Path $w.Vault 'source'
+        New-Item -ItemType Directory -Path $sourceDir -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $sourceDir 'antigravity-GEMINI.md'), 'agy rules')
+        $legacy = Join-Path (Split-Path (Split-Path $w.A.Antigrav)) 'GEMINI.md'
+        [IO.File]::WriteAllText($legacy, 'my old rules')
+        Invoke-Sync $w.A $w.Vault 'Initialize'
+        [IO.File]::ReadAllText($legacy) | Should -Be 'my old rules'
+    }
+
+    It 'publishes nothing when Antigravity is not installed' {
+        $w = Register-Workspace (New-Workspace)
+        $sourceDir = Join-Path $w.Vault 'source'
+        New-Item -ItemType Directory -Path $sourceDir -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $sourceDir 'antigravity-GEMINI.md'), 'agy rules')
+        Remove-Item -LiteralPath $w.A.Antigrav -Recurse -Force
+        { Invoke-Sync $w.A $w.Vault } | Should -Not -Throw
+        $w.A.Antigrav | Should -Not -Exist
+        (Get-SyncLog $w.A $w.Vault) | Should -Match 'Antigravity plugin: not installed'
+    }
+}
+
+Describe 'Install check' {
+    It 'is written to the log by Initialize, and not by Sync' {
+        # Sync runs after every turn; the check asks Codex for its hook list and takes
+        # seconds, so it belongs to Initialize, like installing the hooks does.
+        $w = Register-Workspace (New-Workspace)
+        Invoke-Sync $w.A $w.Vault 'Initialize'
+        $section = Get-LogSection (Get-SyncLog $w.A $w.Vault) 'Install check'
+        $section | Should -Match '\[(OK|CHECK|--)\] Claude'
+        $section | Should -Match '\[(OK|CHECK|TODO|--)\] Codex'
+        $section | Should -Match '\[(OK|CHECK|TODO|--)\] Antigravity'
+        $section | Should -Match '(Nothing left to do\.|\d+ to do, \d+ to check\.)'
+
+        Invoke-Sync $w.A $w.Vault
+        (Get-SyncLog $w.A $w.Vault) | Should -Not -Match '## Install check'
+    }
+
+    It 'names the Codex hook approval when Codex has no hooks file yet' {
+        $w = Register-Workspace (New-Workspace)
+        Invoke-Sync $w.A $w.Vault 'Initialize'
+        $section = Get-LogSection (Get-SyncLog $w.A $w.Vault) 'Install check'
+        $section | Should -Match '\[CHECK\] Codex: no hooks\.json'
+    }
 }
 
 Describe 'Shared Claude router publication' {

@@ -16,11 +16,15 @@ param(
     # Remote the local git mirror should adopt history from when bootstrapping on a new
     # machine. Leave empty for a purely local mirror.
     [string]$VaultGitOrigin = '',
-    # Where the Antigravity global rules file is written. A directory, not a file path.
+    # Antigravity's global customization root. A directory, not a file path. Rules and
+    # skills are published as one user plugin under plugins\dotori there.
     # This was read straight from $env:USERPROFILE until 2026-08-29, which made it the one
     # write in the script no parameter could redirect: a rehearsal run with every other
     # path pointed at a scratch tree still overwrote the real rules file.
-    [string]$AntigravityHome = $env:USERPROFILE,
+    # Until 2026-12 the default was $env:USERPROFILE and the rules went to
+    # USERPROFILE\GEMINI.md. Antigravity treats GEMINI.md as a directory rule, found only by
+    # walking up from the working folder, so it was not loaded as a global rule at all.
+    [string]$AntigravityHome = (Join-Path $env:USERPROFILE '.gemini\config'),
     # Additional workspace folders that should also receive skills, at
     # <workspace>\.agents\skills. Empty by default: this publishes nothing outside the
     # vault unless you name somewhere.
@@ -527,6 +531,187 @@ function Add-HookCommand([string]$jsonPath, [string]$command, [string]$hookName 
     Backup-File $jsonPath $backup
     Write-Utf8 $jsonPath $rendered
 }
+function Expand-UserRules([string]$text) {
+    # A shared rules source may carry {{USER_RULES}} (and {{USER_RULES_STAMP}}): the
+    # published copy then contains the full text of the vault's user-rules.md. A line that
+    # only says "read user-rules.md at session start" was not followed in blind tests by any
+    # runtime; the text a runtime receives at session start is the only delivery that held.
+    # The body's own H1 is dropped and its headings demoted one level, so they nest under
+    # the section that hosts them. Sources without the placeholder are published unchanged.
+    if ($null -eq $text -or $text.IndexOf('{{USER_RULES') -lt 0) { return $text }
+    $src = Join-Path $shared 'user-rules.md'
+    if (-not (Test-Path -LiteralPath $src)) {
+        $body = '(user-rules.md not found at sync time: ' + $src + ')'
+        $stamp = $src
+    } else {
+        $raw = [IO.File]::ReadAllText($src, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF).Replace("`r", '')
+        $lines = @($raw -split "`n")
+        if ($lines.Count -gt 1 -and $lines[0] -match '^#\s') { $lines = @($lines[1..($lines.Count - 1)]) }
+        $lines = @($lines | ForEach-Object { if ($_ -match '^#{1,5}\s') { '#' + $_ } else { $_ } })
+        $body = ($lines -join "`n").Trim()
+        $stamp = 'user-rules.md (' + (Get-Item -LiteralPath $src).LastWriteTime.ToString('yyyy-MM-dd HH:mm') + ')'
+    }
+    $text = $text.Replace('{{USER_RULES_STAMP}}', $stamp)
+    return $text.Replace('{{USER_RULES}}', $body)
+}
+function Get-CodexHookTrust {
+    # Read-only: ask a Codex app-server for its hook inventory (hooks/list) and return
+    # @( @{ command; status } ) for user-config hooks, or $null when no Codex answers.
+    # Codex runs a user hook only after the person approves it, and an unapproved or
+    # changed one is skipped without a word in the session. Writing hooks.json alone
+    # therefore says nothing about whether the hook will ever run.
+    $exe = $null
+    $npmExe = Join-Path $env:APPDATA 'npm\node_modules\@openai\codex\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe'
+    if (Test-Path -LiteralPath $npmExe) { $exe = $npmExe }
+    if (-not $exe) {
+        $rel = Join-Path $CodexHome 'packages\app-server-daemon\releases'
+        if (Test-Path -LiteralPath $rel) {
+            $exe = Get-ChildItem -LiteralPath $rel -Directory | Sort-Object LastWriteTime -Descending |
+                ForEach-Object { Join-Path $_.FullName 'bin\codex.exe' } |
+                Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        }
+    }
+    if (-not $exe) { return $null }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.Arguments = 'app-server'
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    # Ask about this run's Codex home, not whatever the environment points at.
+    $psi.EnvironmentVariables['CODEX_HOME'] = $CodexHome
+    $p = $null
+    try {
+        $p = [Diagnostics.Process]::Start($psi)
+        $null = $p.StandardError.ReadToEndAsync()
+        # Windows PowerShell's StandardInput writer has already put a UTF-8 BOM into the
+        # pipe by the time it is handed over. A first line starting with a BOM does not
+        # parse, so initialize would never be answered. A blank first line carries it.
+        $stdin = New-Object System.IO.StreamWriter($p.StandardInput.BaseStream, (New-Object System.Text.UTF8Encoding($false)))
+        $stdin.NewLine = "`n"
+        $stdin.WriteLine('')
+        $deadline = (Get-Date).AddSeconds(25)
+        $script:cxTask = $null
+        $readId = {
+            param($wantId)
+            while ((Get-Date) -lt $deadline) {
+                # One pending read at a time: a second ReadLineAsync while one is outstanding throws.
+                if (-not $script:cxTask) { $script:cxTask = $p.StandardOutput.ReadLineAsync() }
+                $left = [int][Math]::Max(100, ($deadline - (Get-Date)).TotalMilliseconds)
+                if (-not $script:cxTask.Wait($left)) { return $null }
+                $line = $script:cxTask.Result
+                $script:cxTask = $null
+                if ($null -eq $line) { return $null }
+                try { $o = $line | ConvertFrom-Json } catch { continue }
+                if ($o.PSObject.Properties.Name -contains 'id' -and $o.id -eq $wantId) { return $o }
+            }
+            return $null
+        }
+        # Requests sent before initialize is answered are refused ("Not initialized").
+        # Flush() also empties the pipe's own buffer; AutoFlush alone does not.
+        $stdin.WriteLine('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"dotori","version":"1"}}}')
+        $stdin.Flush()
+        $init = & $readId 1
+        if (-not $init -or $init.error) { return $null }
+        $stdin.WriteLine('{"jsonrpc":"2.0","method":"initialized","params":{}}')
+        $stdin.WriteLine('{"jsonrpc":"2.0","id":2,"method":"hooks/list","params":{}}')
+        $stdin.Flush()
+        $resp = & $readId 2
+        if (-not $resp -or $resp.error) { return $null }
+        $list = @()
+        foreach ($d in @($resp.result.data)) {
+            foreach ($h in @($d.hooks)) {
+                if ($h.source -eq 'user') { $list += [pscustomobject]@{ command = [string]$h.command; status = [string]$h.trustStatus } }
+            }
+        }
+        return ,$list
+    } catch {
+    } finally {
+        if ($p -and -not $p.HasExited) { try { $p.Kill() } catch { } }
+    }
+    return $null
+}
+function Get-InstallCheck([string]$hookCommand) {
+    # One line per thing a person would otherwise find out only by testing: is each runtime
+    # reading what was published, and is anything waiting on a person. [TODO] lines name the
+    # action, [CHECK] lines name where to look, [OK] and [--] need nothing.
+    $lines = @('Install check')
+    $todo = 0; $check = 0
+    # "Contains user-rules.md" means: the source asks for it and the published copy no
+    # longer has the placeholder. A stamp line is optional in a source, so it is no proof.
+    $carriesRules = {
+        param([string]$sourceText, [string]$publishedText)
+        $sourceText.Contains('{{USER_RULES}}') -and $publishedText -and -not $publishedText.Contains('{{USER_RULES')
+    }
+    # Claude
+    if (Test-Path -LiteralPath $ClaudeHome) {
+        $settingsPath = Join-Path $ClaudeHome 'settings.json'
+        $claudeCmds = @()
+        if (Test-Path -LiteralPath $settingsPath) {
+            try {
+                $sj = [IO.File]::ReadAllText($settingsPath, [Text.Encoding]::UTF8) | ConvertFrom-Json
+                if ($sj.hooks) {
+                    foreach ($ev in $sj.hooks.PSObject.Properties) { foreach ($g in @($ev.Value)) { foreach ($h in @($g.hooks)) { $claudeCmds += [string]$h.command } } }
+                }
+            } catch { }
+        }
+        if ($claudeCmds -contains $hookCommand) { $lines += '[OK] Claude: session hook installed in settings.json' }
+        else { $lines += '[CHECK] Claude: no session hook in settings.json - the file may not exist yet; open Claude Code once, then run Initialize again'; $check++ }
+        $routerSource = Join-Path $shared 'source\claude-CLAUDE.md'
+        $routerOut = Join-Path $ClaudeHome 'CLAUDE.md'
+        if (Test-Path -LiteralPath $routerSource) {
+            $routerText = if (Test-Path -LiteralPath $routerOut) { [IO.File]::ReadAllText($routerOut, [Text.Encoding]::UTF8) } else { '' }
+            if ($routerText -match '(?m)^@\S*user-rules\.md') { $lines += '[OK] Claude: the router imports user-rules.md' }
+            else { $lines += '[CHECK] Claude: source\claude-CLAUDE.md has no @ import of user-rules.md - see docs/routing.md'; $check++ }
+        } else { $lines += '[--] Claude: no shared router source; your CLAUDE.md is left alone' }
+    } else { $lines += '[--] Claude Code: not installed on this machine' }
+    # Codex
+    if ($hasCodex) {
+        $codexSource = Join-Path $shared 'source\codex-AGENTS.md'
+        if (Test-Path -LiteralPath $codexSource) {
+            $agentsOut = Join-Path $CodexHome 'AGENTS.md'
+            $agentsText = if (Test-Path -LiteralPath $agentsOut) { [IO.File]::ReadAllText($agentsOut, [Text.Encoding]::UTF8) } else { '' }
+            if (& $carriesRules ([IO.File]::ReadAllText($codexSource, [Text.Encoding]::UTF8)) $agentsText) { $lines += '[OK] Codex: AGENTS.md contains the user-rules.md text' }
+            else { $lines += '[CHECK] Codex: AGENTS.md does not contain user-rules.md - put a {{USER_RULES}} line in source\codex-AGENTS.md'; $check++ }
+        } else { $lines += '[--] Codex: no shared rules source; your AGENTS.md is left alone' }
+        $hooksPath = Join-Path $CodexHome 'hooks.json'
+        if (-not (Test-Path -LiteralPath $hooksPath)) {
+            $lines += '[CHECK] Codex: no hooks.json - open Codex once, then run Initialize again'; $check++
+        } else {
+            $trust = Get-CodexHookTrust
+            if ($null -eq $trust) {
+                $lines += '[CHECK] Codex: could not read hook approval - in the Codex app, Settings > Hooks > User config should show no Trust all button'; $check++
+            } else {
+                $ours = @($trust | Where-Object { $_.command -eq $hookCommand })
+                $waiting = @($ours | Where-Object { $_.status -ne 'trusted' -and $_.status -ne 'managed' }).Count
+                if (-not $ours.Count) { $lines += '[CHECK] Codex: the session hook is not in Codex''s hook list - run Initialize again'; $check++ }
+                elseif ($waiting) { $lines += ('[TODO] Codex: {0} session hook(s) wait for approval and will not run until approved. Codex app > Settings > Hooks > User config > Trust all' -f $waiting); $todo++ }
+                else { $lines += ('[OK] Codex: session hook approved ({0})' -f $ours.Count) }
+            }
+        }
+    } else { $lines += '[--] Codex: not installed on this machine' }
+    # Antigravity
+    if ($hasAntigravity) {
+        $agSource = Join-Path $shared 'source\antigravity-GEMINI.md'
+        $agRules = Join-Path $antigravityPlugin 'rules\AGENTS.md'
+        if (Test-Path -LiteralPath $agSource) {
+            $agText = if (Test-Path -LiteralPath $agRules) { [IO.File]::ReadAllText($agRules, [Text.Encoding]::UTF8) } else { '' }
+            $bytes = [Text.Encoding]::UTF8.GetByteCount($agText)
+            if (-not $agText) { $lines += '[CHECK] Antigravity: plugins\dotori\rules\AGENTS.md was not written'; $check++ }
+            elseif ($bytes -gt 24000) { $lines += ('[CHECK] Antigravity: the rules file is {0} bytes; Antigravity cuts rule files at 24000' -f $bytes); $check++ }
+            elseif (& $carriesRules ([IO.File]::ReadAllText($agSource, [Text.Encoding]::UTF8)) $agText) { $lines += ('[OK] Antigravity: global plugin rules include user-rules.md ({0} bytes)' -f $bytes) }
+            else { $lines += ('[OK] Antigravity: global plugin rules published ({0} bytes); add a {{{{USER_RULES}}}} line to the source to include user-rules.md' -f $bytes) }
+        } else { $lines += '[--] Antigravity: no shared rules source' }
+        if ($antigravityPublished) { $lines += '[TODO] Antigravity: rules were just published - restart the app and check Customizations > Installed lists the dotori plugin'; $todo++ }
+        $legacyGemini = Join-Path (Split-Path (Split-Path $AntigravityHome)) 'GEMINI.md'
+        if (Test-Path -LiteralPath $legacyGemini) { $lines += ('[CHECK] Antigravity: {0} is not loaded as a global rule; its job is now the dotori plugin. Compare, then delete it yourself' -f $legacyGemini); $check++ }
+    } else { $lines += '[--] Antigravity: not installed on this machine' }
+    if ($todo -or $check) { $lines += ('{0} to do, {1} to check.' -f $todo, $check) } else { $lines += 'Nothing left to do.' }
+    return $lines
+}
 function Invoke-MirrorCommit([string]$summary) {
     # History for the vault without putting .git inside iCloud: the git dir lives in
     # MirrorRoot and only the work tree points at the vault. Two machines syncing the
@@ -663,6 +848,9 @@ if ($machineCollision) {
 # never take the session down just because one runtime is absent on this machine.
 $hasClaudeRoot = Test-Path -LiteralPath $ClaudeRoot
 $hasCodex = Test-Path -LiteralPath $CodexHome
+# Antigravity is present only where its global config root exists.
+$hasAntigravity = Test-Path -LiteralPath $AntigravityHome
+$antigravityPlugin = Join-Path $AntigravityHome 'plugins\dotori'
 if (-not $hasClaudeRoot) { Write-Warning "Claude project root not found, skipping its skill source: $ClaudeRoot" }
 if (-not $hasCodex) { Write-Warning "Codex home not found, skipping Codex publication: $CodexHome" }
 
@@ -709,7 +897,8 @@ if ($Mode -eq 'Report') {
     Show-Target 'claude home' $ClaudeHome (Test-Path -LiteralPath $ClaudeHome)
     Show-Target 'claude project root' $ClaudeRoot $hasClaudeRoot
     Show-Target 'codex home' $CodexHome $hasCodex
-    Show-Target 'antigravity rules dir' $AntigravityHome (Test-Path -LiteralPath $AntigravityHome)
+    Show-Target 'antigravity config' $AntigravityHome (Test-Path -LiteralPath $AntigravityHome)
+    Write-Host ("  {0,-22} {1}" -f 'antigravity plugin:', $antigravityPlugin)
     Write-Host ''
 
     Write-Host ('Primary Claude memory: ' + $memRoot + ' (' + $memSelection.Reason + ')')
@@ -802,9 +991,10 @@ This folder is the shared knowledge layer for Claude Code and Codex.
 - Shared skills live under skills\.
 - Claude memory archive lives under memory\claude-handoff\.
 - Claude/Codex adapters should point here; do not maintain competing copies of durable rules.
-- How to work with this person lives in user-rules.md. Read it at session start. When the
-  person corrects how you work, edit it there and then - not in runtime-local memory, which
-  only the runtime that wrote it can read.
+- How to work with this person lives in user-rules.md. A runtime rules source that carries
+  a {{USER_RULES}} line receives its full text at every sync; a line asking a runtime to
+  read it is not enough on its own. When the person corrects how you work, edit it there
+  and then - not in runtime-local memory, which only the runtime that wrote it can read.
 "@
     # Seed only, and deliberately generic: this is the first file a new vault contains, so
     # it must not reference folders or documents that exist only in the author's setup. It
@@ -1010,6 +1200,14 @@ Get-ChildItem -LiteralPath $skills -File -Recurse | ForEach-Object {
     $antigravitySkillOut = Join-Path (Join-Path $VaultRoot '.agents\skills') $rel
     Ensure-Dir (Split-Path $antigravitySkillOut)
     Copy-Item $_.FullName $antigravitySkillOut -Force
+    # And to the global plugin, so the skills are there in every Antigravity workspace,
+    # not only when the vault itself is the open folder. A plugin's skills\ folder is
+    # discovered with its rules (Antigravity's own guide, docs/plugins.md).
+    if ($hasAntigravity) {
+        $agPluginSkillOut = Join-Path (Join-Path $antigravityPlugin 'skills') $rel
+        Ensure-Dir (Split-Path $agPluginSkillOut)
+        Copy-Item $_.FullName $agPluginSkillOut -Force
+    }
 
     # Only the workspaces the operator named. A missing one is skipped with a warning,
     # the same as a missing runtime - this runs at session start and must not take the
@@ -1030,12 +1228,31 @@ foreach ($ws in $extraMissing) {
     Write-Warning ("Extra workspace not found, no skills published there: $ws")
 }
 
-# Publish Antigravity global rules to current machine's USERPROFILE\GEMINI.md
+# Publish Antigravity rules as a global user plugin: plugins\dotori\plugin.json plus
+# rules\AGENTS.md under $AntigravityHome. Antigravity's own guide names the global config
+# root and a plugin's rules\ folder as where always-on rules live; a GEMINI.md is only a
+# directory rule. Written only when the content changes, previous copy backed up - the old
+# block rewrote GEMINI.md every run with no backup. A USERPROFILE\GEMINI.md from an older
+# version is left alone: it may be hand-written, and nothing here can tell.
+$antigravityPublished = $false
 $antigravitySource = Join-Path $shared 'source\antigravity-GEMINI.md'
-if (Test-Path -LiteralPath $antigravitySource) {
-    $userGemini = Join-Path $AntigravityHome 'GEMINI.md'
-    $geminiText = [IO.File]::ReadAllText($antigravitySource, [Text.Encoding]::UTF8)
-    Write-Utf8 $userGemini $geminiText
+if ($hasAntigravity -and (Test-Path -LiteralPath $antigravitySource)) {
+    $agManifest = Join-Path $antigravityPlugin 'plugin.json'
+    $agManifestText = "{`n  `"name`": `"dotori`"`n}`n"
+    $agManifestCurrent = if (Test-Path -LiteralPath $agManifest) { [IO.File]::ReadAllText($agManifest) } else { $null }
+    if ($agManifestCurrent -cne $agManifestText) { Write-Utf8 $agManifest $agManifestText; $antigravityPublished = $true }
+    $agRulesOut = Join-Path $antigravityPlugin 'rules\AGENTS.md'
+    $agRulesText = Expand-UserRules ([IO.File]::ReadAllText($antigravitySource, [Text.Encoding]::UTF8))
+    $agRulesCurrent = if (Test-Path -LiteralPath $agRulesOut) { [IO.File]::ReadAllText($agRulesOut, [Text.Encoding]::UTF8) } else { $null }
+    if ($agRulesCurrent -cne $agRulesText) {
+        if ($null -ne $agRulesCurrent) {
+            $agBackup = Join-Path $backupRoot (Get-Date -Format 'yyyyMMdd-HHmmss')
+            Ensure-Dir $agBackup
+            Backup-File $agRulesOut $agBackup
+        }
+        Write-Utf8 $agRulesOut $agRulesText
+        $antigravityPublished = $true
+    }
 }
 
 # Publish only an explicitly supplied shared rule source; never invent a personal router.
@@ -1043,7 +1260,7 @@ $codexRulesPublished = $false
 $codexRulesSource = Join-Path $shared 'source\codex-AGENTS.md'
 if ($hasCodex -and (Test-Path -LiteralPath $codexRulesSource)) {
     $codexRulesOut = Join-Path $CodexHome 'AGENTS.md'
-    $rulesText = [IO.File]::ReadAllText($codexRulesSource, [Text.Encoding]::UTF8)
+    $rulesText = Expand-UserRules ([IO.File]::ReadAllText($codexRulesSource, [Text.Encoding]::UTF8))
     $currentRules = if (Test-Path -LiteralPath $codexRulesOut) {
         [IO.File]::ReadAllText($codexRulesOut, [Text.Encoding]::UTF8)
     } else { $null }
@@ -1414,6 +1631,7 @@ $log = @("# AI shared sync log", "", (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), "
     "Codex memory: pushed $($codexResult.Pushed) / pulled $($codexResult.Pulled) / normalized $($codexResult.Normalized) / conflicts $($codexResult.Conflicts.Count)",
     "Codex AGENTS.md: $(if ($codexRulesPublished) { 'republished' } else { 'unchanged or no shared source' })",
     "Claude CLAUDE.md: $(if ($claudeRulesPublished) { 'republished' } else { 'unchanged or no shared source' })",
+    "Antigravity plugin: $(if (-not $hasAntigravity) { 'not installed' } elseif ($antigravityPublished) { 'published' } else { 'unchanged or no shared source' })",
     "Memory: pushed $memPushed / pulled $memPulled / normalized $memNormalized / conflicts $($memConflicts.Count)",
     "Machine: $machine",
     "Conflicts: $($conflicts.Count)",
@@ -1496,6 +1714,14 @@ if ($Mode -eq 'Initialize') {
         Add-HookCommand (Join-Path $CodexHome 'hooks.json') $hookCommand 'SessionStart'
         Add-HookCommand (Join-Path $CodexHome 'hooks.json') $hookCommand 'Stop'
     }
+    # The install check is an Initialize job, like the hooks: Sync runs after every turn
+    # and asking Codex for its hook list takes seconds. It goes into the log as well, so
+    # the last word of an install is on disk and not only in a closed console window.
+    $installCheck = @(Get-InstallCheck $hookCommand)
+    $log += ''
+    $log += ('## ' + $installCheck[0])
+    $log += @($installCheck | Select-Object -Skip 1)
+    Write-Utf8 $logPath ($log -join "`r`n")
 }
 if ($hooksSkipped.Count) {
     foreach ($p in ($hooksSkipped | Sort-Object -Unique)) {
@@ -1619,6 +1845,15 @@ if ($Mode -eq 'Initialize') {
     Write-Host '  you; see docs/handoff.md.'
     Write-Host '  No human vault is created. That folder is yours, and this never touches it.'
     Write-Host ''
-    Write-Host 'Next: just start a session. It runs itself from here on.'
+    # Last on screen, because it is the part that may need a person. Repeated here in full
+    # rather than pointed at: Initialize prints more than a default console holds.
+    Write-Host $installCheck[0] -ForegroundColor Cyan
+    foreach ($line in @($installCheck | Select-Object -Skip 1)) {
+        if ($line -match '^\[(OK|--)\]') { Write-Host ('  ' + $line) }
+        elseif ($line -match '^\[') { Write-Host ('  ' + $line) -ForegroundColor Yellow }
+        else { Write-Host ('  ' + $line) -ForegroundColor Green }
+    }
+    Write-Host ''
+    Write-Host 'Next: do any [TODO] above, then just start a session. It runs itself from here on.'
     Write-Host ''
 }

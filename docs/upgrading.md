@@ -31,6 +31,26 @@ Atomic document writes no longer fall back to in-place copying. An unsupported f
 or locked target now fails visibly and preserves the original. Resolve the lock or use a
 filesystem supporting atomic replacement before retrying.
 
+## Delivery: user rules, Antigravity plugin, install check
+
+After replacing both tool files, run `-Mode Initialize` once — it leaves existing vault
+files alone — and do what its closing *Install check* lists. Three things change:
+
+- **Antigravity rules move.** They were written to `GEMINI.md` in your user folder, which
+  Antigravity reads only as a directory rule, so it was not a global rule at all. They now go
+  to `~/.gemini/config/plugins/dotori/` with your skills. The old `GEMINI.md` is reported and
+  left in place: compare it with `source/antigravity-GEMINI.md`, then delete it yourself.
+  Restart Antigravity and check `Customizations > Installed` lists `dotori`. If you passed
+  `-AntigravityHome` explicitly, point it at Antigravity's config folder
+  (`~/.gemini/config`), not your user folder.
+- **Codex hooks need your approval.** If the check says a session hook waits for approval,
+  open the Codex app, `Settings > Hooks > User config > Trust all`. Until then Codex skips
+  the hook without telling you, so nothing syncs from Codex sessions.
+- **`user-rules.md` can be delivered in full.** Add a line `{{USER_RULES}}` to
+  `source/codex-AGENTS.md` and `source/antigravity-GEMINI.md`, and an `@` import to
+  `source/claude-CLAUDE.md` — see [routing.md](routing.md). Edit `user-rules.md`, never the
+  published copies.
+
 
 ---
 
