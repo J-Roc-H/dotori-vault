@@ -32,9 +32,36 @@ The lifecycle field is authoritative. A folder is physical placement, not status
 - The lifecycle counters below cover schema-bearing shared memories. Native Codex exports
   and preserved non-primary Claude archives are excluded from those counters.
 
-The public tool does not select shared records for session context, run a shared-memory
-writer, or provide the author's local Recall index. Those remain separate extensions;
-copying a Markdown record is not proof that a runtime consumed it.
+The public tool does not select shared records for session context or run a
+shared-memory writer. Copying a Markdown record is not proof that a runtime consumed it.
+
+## Memory library and Recall
+
+After Initialize, start at `memory/library/README.md` in your AI vault. Follow the topics
+to individual reading notes. In the Collaboration topic, connect each note to the relevant
+heading in `user-rules.md` and to the original evidence. Add a link from the rule back to
+its topic or note when the example helps explain how to apply it.
+
+Put searchable reading notes directly in `memory/library/notes/`. Start each note with:
+
+```yaml
+---
+type: library-reading
+---
+```
+
+From the installed vault root:
+
+```powershell
+.\sync-ai-shared.ps1 -Mode Recall -VaultRoot . -Query "sample checklist" -Limit 3
+```
+
+All whitespace-separated terms must occur in the title or body, ignoring case.
+The results show the title, score and vault-relative path. Open that note and follow its
+links when the original evidence or current rule matters. An empty result means no match.
+Recall reads tagged notes on demand. It creates no index and runs no hooks or sync.
+Archive and native mirrors stay outside the search. Notes marked as archived,
+superseded, retired, rejected, or awaiting acceptance are also excluded.
 
 ## The constraint that catches everyone
 

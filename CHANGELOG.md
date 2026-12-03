@@ -7,6 +7,13 @@ history contains private material. What is preserved is the order and the reason
 
 First public extraction. Nothing has been released yet.
 
+### Browse and search a memory library
+
+- Initialize seeds topic guides, a space for searchable reading notes, and a separate
+  archive. Existing guides, user rules, and memory files are preserved.
+- The installed Windows PowerShell entry point supports `-Mode Recall -Query`.
+  It reads tagged library notes on demand, without an index or another dependency.
+
 ### Check that each runtime actually received the install
 
 - A `{{USER_RULES}}` line in `source/codex-AGENTS.md` or `source/antigravity-GEMINI.md` is
