@@ -69,8 +69,8 @@ organization's policy. DOTORI does not inspect, filter, or authorize content for
 |---|---|
 | Skills | One shared Markdown source publishes to Claude Code, Codex, and Antigravity's verified workspace skill path. |
 | Agent definitions | Claude Markdown definitions are the source; DOTORI converts them to Codex TOML. Antigravity has no verified agent-definition convention, so DOTORI deliberately does not invent one. |
-| Rules | Opt-in sources can publish to Claude `CLAUDE.md`, Codex `AGENTS.md` and Antigravity `GEMINI.md`; existing local rules are otherwise left alone. |
-| Working with you | `user-rules.md` holds how agents should work with you. Every runtime reads it at session start, so a correction given to one model applies to the others and survives an account change. Seeded once, never overwritten. |
+| Rules | Opt-in sources can publish to Claude `CLAUDE.md`, Codex `AGENTS.md` and an Antigravity global plugin (`~/.gemini/config/plugins/dotori/`); existing local rules are otherwise left alone. |
+| Working with you | `user-rules.md` holds how agents should work with you. A rules source that carries a `{{USER_RULES}}` line receives its full text at every sync, so a correction given to one model reaches the others and survives an account change. Seeded once, never overwritten. |
 | Claude memory | The selected primary Claude memory store is reconciled between machines with a three-way comparison. |
 | Codex memory | The native Markdown tree is preserved in a machine-scoped archive. DOTORI does **not** claim it becomes portable cross-runtime context. |
 
@@ -128,6 +128,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<vault>\sync-ai-shared.ps1"
 `Initialize` seeds the vault and adds session hooks only to settings files that already
 exist. It warns when the vault path does not resemble a known sync folder; that detection is
 a hint, not proof. `Sync` is the default hook mode and does not reinstall hooks every run.
+
+**4. Do what the install check asks.** The last thing `Initialize` prints is an
+*Install check*, also written to the end of `<vault>\sync\sync-log-<machine>.md`:
+
+~~~text
+Install check
+  [OK] Claude: session hook installed in settings.json
+  [OK] Codex: AGENTS.md contains the user-rules.md text
+  [TODO] Codex: 2 session hook(s) wait for approval and will not run until approved. Codex app > Settings > Hooks > User config > Trust all
+  [TODO] Antigravity: rules were just published - restart the app and check Customizations > Installed lists the dotori plugin
+  2 to do, 0 to check.
+~~~
+
+`[TODO]` is something only you can do, with where to do it. `[CHECK]` names where to look.
+The install is finished when it says `Nothing left to do.` — run `Initialize` again to see
+it; existing files are left alone. Two of these exist because a runtime will not take an
+install on trust:
+
+- **Codex runs a hook only after you approve it**, and skips an unapproved or changed one
+  without a word in the session. The check asks Codex for its hook list to tell you.
+- **Antigravity loads global rules from a plugin**, not from a `GEMINI.md` in your user
+  folder. A `GEMINI.md` left there by an older version is reported, never deleted.
 
 The full disposable walkthrough, including the expected output and a conflict example, is
 [docs/quickstart.md](docs/quickstart.md). Existing users should read

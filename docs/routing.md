@@ -48,9 +48,10 @@ describe behavior nobody gets. Keep a single router at a path the runtime always
 and let it point outward.
 
 Keep that router's source in the AI vault, not in the runtime home. DOTORI publishes
-`source/claude-CLAUDE.md` to `~/.claude/CLAUDE.md` and `source/codex-AGENTS.md` to
-`~/.codex/AGENTS.md`, only when that source exists, backing up the previous file and
-rewriting nothing when the content already matches. A router kept in step by hand drifts:
+`source/claude-CLAUDE.md` to `~/.claude/CLAUDE.md`, `source/codex-AGENTS.md` to
+`~/.codex/AGENTS.md` and `source/antigravity-GEMINI.md` to
+`~/.gemini/config/plugins/dotori/rules/AGENTS.md`, only when that source exists, backing up
+the previous file and rewriting nothing when the content already matches. A router kept in step by hand drifts:
 the second machine never receives the edit, and nothing reports that it did not.
 
 ## Domain guides
@@ -80,10 +81,20 @@ current version. A summary from an earlier session describes the file as it was.
 eventually, and nothing tells you which one is stale. Give every rule exactly one owner
 and link to it.
 
-**Read the user rules before routing.** How to work with this person does not depend on
-the domain, so it is not in any domain guide: it is the AI vault's `user-rules.md`, read
-at session start by every runtime. Have the router point at it, and when the person
-corrects how an agent works, correct that file — see [memory.md](memory.md).
+**Deliver the user rules, do not just point at them.** How to work with this person does
+not depend on the domain, so it is not in any domain guide: it is the AI vault's
+`user-rules.md`. A router line saying "read user-rules.md at session start" is not enough
+— in blind tests no runtime followed it. Put the text where the runtime already looks:
+
+- Codex and Antigravity: a line containing only `{{USER_RULES}}` in
+  `source/codex-AGENTS.md` or `source/antigravity-GEMINI.md`. Every sync replaces it with
+  the file's text (its own title dropped, headings moved one level down);
+  `{{USER_RULES_STAMP}}` becomes its name and modification time, so a stale copy shows.
+- Claude Code: an import line in `source/claude-CLAUDE.md`, for example
+  `@~/<path to your vault>/user-rules.md`. Claude reads the file itself at session start.
+
+When the person corrects how an agent works, correct `user-rules.md`, never a published
+copy — see [memory.md](memory.md).
 
 **Route before reading, not after.** Deciding the domain first is what keeps the context
 small. Reading first and classifying afterwards has already spent what routing saves.

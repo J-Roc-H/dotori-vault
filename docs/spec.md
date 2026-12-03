@@ -312,8 +312,15 @@ looks like coverage and is worse than an obvious hole.
 Rules files are the one asset published only on request. A runtime's rules file is written
 only when its source exists under `source/` (`claude-CLAUDE.md`, `codex-AGENTS.md`,
 `antigravity-GEMINI.md`); with no source, the local file is left alone and no router is
-invented. For Claude and Codex a write happens only when the content differs, and the file
-it replaces is backed up first.
+invented. A write happens only when the content differs, and the file it replaces is backed
+up first. Antigravity's target is a global user plugin, `<antigravity config>/plugins/dotori/`
+(`plugin.json` and `rules/AGENTS.md`), because a `GEMINI.md` is only a directory rule there.
+A `{{USER_RULES}}` line in a source is replaced by the text of `user-rules.md` on publish.
+
+`Initialize` ends with an install check, also appended to the log: per runtime, whether the
+published rules and hook are actually in place, and what is still waiting on a person —
+Codex runs a user hook only after it is approved, and Antigravity reads a newly published
+plugin after a restart.
 
 ---
 
