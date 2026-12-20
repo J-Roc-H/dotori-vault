@@ -35,7 +35,7 @@ it does not corrupt what 1 and 3 would need. Say so in its documentation.
 +-- <rules document>            memory schema and operating rules
 +-- <user rules document>       how agents work with this person; every runtime reads it
                                 at session start, and corrections are written here
-+-- sync-<name>.ps1             the shim a session hook calls (implementation-specific)
++-- sync-<name>.ps1             manual compatibility entry point (implementation-specific)
 |
 +-- agents/                     agent definitions, one file each
 +-- skills/<skill>/SKILL.md     one folder per skill, SKILL.md required
@@ -174,7 +174,7 @@ must never treat a missing manifest as permission to publish over local state.
 
 ### Runtime store extensions
 
-The primary Claude memory namespace retains the original contract. Non-primary project
+Native stores are policy-gated; fresh vaults opt in explicitly. The primary Claude memory namespace retains the original comparison contract. Non-primary project
 archives and native Codex stores use the machine-scoped paths in section 2. The namespace
 uses the resolved machine key, including an explicit override; another machine's native
 index must never be imported. The file key remains the full relative path and the runtime
@@ -405,3 +405,8 @@ them cannot be conformance-tested, and that is a reason to treat hardcoding as a
 A second implementation should be able to take the same list and produce its own harness.
 If it can also share a vault with this one and both harnesses stay green, the two
 interoperate.
+
+
+## Schema 3 safety extension
+
+See [hardening](hardening.md) for the skill inventory, opt-in memory policy, blocked conversion, and local runner contract. Older readers do not enforce these guards; upgrade every machine before relying on them.

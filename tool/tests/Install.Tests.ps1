@@ -119,7 +119,7 @@ Describe 'The install procedure in README.md, performed literally' {
         $j = Get-Content -LiteralPath (Join-Path $m.ClaudeHome 'settings.json') -Raw | ConvertFrom-Json
         $commands = @($j.hooks.SessionStart[0].hooks + $j.hooks.Stop[0].hooks |
             ForEach-Object { $_.command })
-        ($commands | Where-Object { $_ -match 'sync-ai-shared\.ps1' }).Count | Should -BeGreaterThan 1
+        ($commands | Where-Object { $_ -match 'dotori-local-runner\.ps1' }).Count | Should -BeGreaterThan 1
         # The hook must point at the shim, never at the implementation: the shim's path is
         # what both machines bake in, and it is the file that must not move.
         foreach ($c in $commands) { $c | Should -Not -Match 'scripts\\sync-ai-shared\.ps1' }

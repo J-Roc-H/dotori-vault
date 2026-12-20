@@ -8,7 +8,7 @@ param(
     # Report writes nothing at all. It resolves every path, detects which runtimes are
     # present, and prints exactly what Initialize would touch - including the settings
     # files it would edit and the hook line it would add. Run it first.
-    [ValidateSet('Initialize','Sync','Report','Recall')][string]$Mode = 'Sync',
+    [ValidateSet('Initialize','Sync','Report','Recall','SealSkill')][string]$Mode = 'Sync',
     [string]$VaultRoot = (Join-Path $env:USERPROFILE 'iCloudDrive\iCloud~md~obsidian\Vault_AI'),
     [string]$ClaudeRoot = (Join-Path $env:USERPROFILE 'Documents\Claude'),
     [string]$ClaudeHome = (Join-Path $env:USERPROFILE '.claude'),
@@ -60,6 +60,7 @@ param(
     [int]$KeepBackups = 3,
     # Pin the primary Claude project. Otherwise the newest memory FILE is selected.
     [string]$MemoryProject = '',
+    [string]$SkillName,
     [string]$Query,
     [ValidateRange(1, 100)][int]$Limit = 5
 )
@@ -111,6 +112,10 @@ if ($Mode -eq 'Recall') {
     exit 0
 }
 
+$VaultRoot = [IO.Path]::GetFullPath($VaultRoot)
+$MirrorRoot = [IO.Path]::GetFullPath($MirrorRoot)
+if ($MirrorRoot.TrimEnd('\').Equals($VaultRoot.TrimEnd('\'),[StringComparison]::OrdinalIgnoreCase) -or
+    $MirrorRoot.StartsWith($VaultRoot.TrimEnd('\') + '\',[StringComparison]::OrdinalIgnoreCase)) { throw 'MirrorRoot must be outside the vault' }
 $shared = $VaultRoot
 $agents = Join-Path $shared 'agents'
 $skills = Join-Path $shared 'skills'
@@ -128,9 +133,9 @@ $memory = Join-Path $shared 'memory\claude-handoff'
 # instead of overwriting (see the memory block). Existing copies are seeded per machine
 # on migration so no baseline is lost.
 # $manifestPath / $logPath are set below, once the machine key is resolved.
-# The hook always points at the root shim, never at this file. Both machines have that
-# path baked into settings.json / hooks.json and a broken hook cannot self-repair.
+# The root shim is the manual compatibility entry point; hooks use the local runner.
 $syncScript = Join-Path $VaultRoot 'sync-ai-shared.ps1'
+$localRunner = Join-Path $MirrorRoot 'dotori-local-runner.ps1'
 # Where the implementation is installed. Distinct from $syncScript (the root shim the
 # hooks call): copying this file over the shim would replace the forwarder with itself.
 $installTarget = Join-Path $shared 'scripts\sync-ai-shared.ps1'
@@ -302,6 +307,7 @@ function Sync-MemoryTree([string]$localRoot, [string]$sharedRoot, [string]$relat
         $localFile = Join-Path $localRoot $rel
         $sharedFile = Join-Path $sharedRoot $rel
         $manifestRel = Join-Path $relativeRoot $rel
+        if (Test-RetiredMemory $manifestRel) { if ($oldFiles[$manifestRel]) { $treeRecords += $oldFiles[$manifestRel] }; continue }
         $oldRec = $oldFiles[$manifestRel]
         $oldShared = if ($oldRec) { $oldRec.shared } else { $null }
         $oldLocal = if ($oldRec) { $oldRec.$runtime } else { $null }
@@ -492,47 +498,158 @@ function Validate-Skill([string]$p, [string]$folder) {
     $ds = [regex]::IsMatch($fm.Groups[1].Value, '(?m)^description\s*:')
     return ($nm.Success -and $ds -and $nm.Groups[1].Value.Trim() -eq $folder)
 }
+# A portable agent is deliberately a small subset of Claude's YAML schema.
+# A Claude tool allowlist/denylist, permissions, hooks, model alias etc. cannot be
+# carried into Codex as a real access-control boundary. Refuse, do not approximate.
 function Convert-ClaudeAgentToToml([string]$raw, [string]$name) {
-    $body = [regex]::Match($raw, '(?s)^---\s*(.*?)\s*---\s*(.*)$')
-    if (-not $body.Success) { throw "Invalid agent frontmatter: $name" }
-    $yaml = $body.Groups[1].Value
-    $instructions = $body.Groups[2].Value.Trim()
-    # Accept every YAML scalar style a real agent file uses, not just the one this
-    # author happens to write. Matching only 'description: >' (folded) meant a plain
-    # 'description: text' silently produced description = "" in the TOML - and the
-    # example agent shipped in examples/ is exactly that shape, so the repository's own
-    # sample data failed its own converter with no warning.
-    $descMatch = [regex]::Match($yaml, '(?ms)^description:[ \t]*[>|][-+]?[ \t]*\r?\n(.*?)(?=^\S|\z)')
-    if ($descMatch.Success) {
-        # Folded/literal block: join the indented continuation lines.
-        $desc = ($descMatch.Groups[1].Value -replace '\r?\n\s+', ' ').Trim()
-    } else {
-        # Plain or quoted scalar on the same line.
-        $descMatch = [regex]::Match($yaml, '(?m)^description:[ \t]*(.+?)[ \t]*$')
-        $desc = $descMatch.Groups[1].Value.Trim().Trim('"', "'")
+    $m = [regex]::Match($raw, '\A---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n([\s\S]*)\z')
+    if (-not $m.Success) { throw "Invalid agent frontmatter: $name" }
+    $fields = @{}; $key = ''; $folded = $false
+    foreach ($line in ($m.Groups[1].Value -split '\r?\n')) {
+        if ($line -match '^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$') {
+            $key = $Matches[1]; $value = $Matches[2].Trim()
+            if ($key -cnotin @('name','description','model') -or $fields.ContainsKey($key)) {
+                throw "Unsupported or duplicate Claude field '$key' in $name; no Codex publication"
+            }
+            $folded = $key -eq 'description' -and $value -in @('>','>-')
+            $fields[$key] = if ($folded) { '' } else { $value }
+        } elseif ($folded -and $line -match '^  +\S') {
+            $fields[$key] = ($fields[$key] + ' ' + $line.Trim()).Trim()
+        } elseif ($line.Trim()) { throw "Unsupported YAML structure in $name" }
+        else { throw "Unsupported blank line in frontmatter of $name" }
     }
-    if (-not $desc) {
-        # Never emit an empty description in silence. A runtime selects an agent by its
-        # description; an empty one is an agent that can never be chosen.
-        Write-Warning "Agent '$name' has no parseable description - the converted file will not be selectable."
+    if ($fields.name -cne $name -or $name -notmatch '^[a-zA-Z0-9_-]+$' -or -not $fields.description) {
+        throw "Missing description or nonmatching agent name in $name"
     }
-    $quoted = $desc.Replace('\', '\\').Replace('"', '\"')
-    # tools: was dropped entirely by the previous converter, so an agent restricted to
-    # read-only tools in its source definition arrived at the other runtime unrestricted.
-    $toolsMatch = [regex]::Match($yaml, '(?m)^tools:[ \t]*(.+?)[ \t]*$')
-    $toolsLine = ''
-    if ($toolsMatch.Success) {
-        $toolList = @($toolsMatch.Groups[1].Value.Split(',') |
-            ForEach-Object { $_.Trim().Trim('"', "'") } | Where-Object { $_ })
-        if ($toolList.Count) {
-            $toolsLine = 'tools = [' + (($toolList | ForEach-Object { '"' + $_ + '"' }) -join ', ') + ']' + "`r`n"
+    if ($fields.ContainsKey('model') -and $fields.model -cne 'inherit') { throw "Unsupported Claude model in $name" }
+    $desc = $fields.description
+    if ($desc.StartsWith('"')) {
+        try { $parsed = @(ConvertFrom-Json ('[' + $desc + ']')); if ($parsed.Count -ne 1 -or $parsed[0] -isnot [string]) { throw 'not a single string' }; $desc = $parsed[0] } catch { throw "Unsupported quoted description in $name" }
+    } elseif ($desc.StartsWith("'") -and $desc.EndsWith("'")) {
+        $desc = $desc.Substring(1,$desc.Length-2).Replace("''","'")
+    } elseif ($desc -match '^[[{&*!|>@%]' -or $desc -match '\s#|:\s') {
+        throw "Unsupported description syntax in $name"
+    }
+    if ($desc -isnot [string] -or -not $desc.Trim()) { throw "Empty or invalid description in $name" }
+    $instructions = $m.Groups[2].Value.Trim()
+    if (-not $instructions) { throw "Missing agent instructions in $name" }
+    # JSON basic strings use the same escapes as TOML for these characters.
+    # Encode DEL explicitly as TOML disallows literal DEL.
+    $q = { param($v) (ConvertTo-Json -InputObject ([string]$v) -Compress).Replace([string][char]127,'\u007f') }
+    return ('name = ' + (& $q $name) + "`r`n" +
+        'description = ' + (& $q $desc) + "`r`n" +
+        'developer_instructions = ' + (& $q $instructions) + "`r`n")
+}
+# The manifest is created only by an explicit author action. A receiving machine
+# must never seal whatever incomplete subset happens to have arrived.
+function Get-SkillInventory([string]$folder) {
+    $root = Get-Item -LiteralPath $folder -Force
+    if ($root.LinkType) { throw "Linked skill folder: $folder" }
+    $items = @(Get-ChildItem -LiteralPath $folder -Recurse -Force)
+    if (@($items | Where-Object LinkType).Count) { throw "Linked skill contents: $folder" }
+    $files = @($items | Where-Object { -not $_.PSIsContainer -and $_.FullName -ne (Join-Path $folder '_dotori-bundle.json') })
+    return @($files | Sort-Object FullName | ForEach-Object {
+        [pscustomobject]@{ path=$_.FullName.Substring($folder.TrimEnd('\').Length).TrimStart('\').Replace('\','/'); sha256=(Hash-File $_.FullName) }
+    })
+}
+function Assert-SkillBundle([string]$folder) {
+    $manifest = Join-Path $folder '_dotori-bundle.json'
+    $actual = @(Get-SkillInventory $folder)
+    if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { throw "Unsealed skill: $folder (run SealSkill on author PC)" }
+    $bundle = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($bundle.schema -ne 1 -or $null -eq $bundle.files -or @($bundle.files).Count -ne $actual.Count) { throw "Incomplete skill bundle: $folder" }
+    $expected = @{}
+    foreach ($entry in $bundle.files) {
+        if ($entry.path -isnot [string] -or $entry.sha256 -notmatch '^[0-9a-fA-F]{64}$' -or $expected.ContainsKey($entry.path)) { throw "Invalid skill inventory: $folder" }
+        $expected[$entry.path] = $entry.sha256
+    }
+    foreach ($entry in $actual) {
+        if (-not $expected.ContainsKey($entry.path) -or $entry.sha256 -ne $expected[$entry.path]) { throw "Skill hash mismatch: $($entry.path)" }
+    }
+    return $actual
+}
+function Publish-SkillBundle([string]$source,[string]$dest) {
+    # Stage beside the destination for a same-volume directory rename. A failed
+    # check or copy leaves the installed tree intact; a rename failure rolls back.
+    $parent = Split-Path -Parent $dest
+    Ensure-Dir $parent
+    $suffix = [Guid]::NewGuid().ToString('N')
+    $stage = Join-Path $parent ('.dotori-stage-' + $suffix)
+    $backup = Join-Path $parent ('.dotori-old-' + $suffix)
+    try {
+        Copy-Item -LiteralPath $source -Destination $stage -Recurse -Force
+        $null = Assert-SkillBundle $stage
+        if (Test-Path -LiteralPath $dest) {
+            if (Test-Path -LiteralPath (Join-Path $dest '_dotori-bundle.json')) {
+                $null = Assert-SkillBundle $dest
+            } else {
+                # A first seal can adopt an identical existing legacy copy. Never
+                # overwrite an unowned different tree or silently remove extra files.
+                $oldInventory = @(Get-SkillInventory $dest)
+                $newInventory = @(Get-SkillInventory $stage)
+                if (($oldInventory | ConvertTo-Json -Compress) -cne ($newInventory | ConvertTo-Json -Compress)) { throw "Existing unsealed skill differs: $dest; review and back up manually" }
+            }
+            if ((Hash-File (Join-Path $stage '_dotori-bundle.json')) -eq (Hash-File (Join-Path $dest '_dotori-bundle.json'))) { return }
+            Move-Item -LiteralPath $dest -Destination $backup
         }
+        try { Move-Item -LiteralPath $stage -Destination $dest }
+        catch {
+            if (Test-Path -LiteralPath $backup) { Move-Item -LiteralPath $backup -Destination $dest }
+            throw
+        }
+        if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }
+    } finally {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
     }
-    return 'name = "' + $name + '"' + "`r`n" +
-        'description = "' + $quoted + '"' + "`r`n" +
-        $toolsLine +
-        "developer_instructions = '''" + "`r`n" +
-        $instructions.Replace("'''", "''\''") + "`r`n'''" + "`r`n"
+}
+# A missing or malformed explicit policy never silently opens native stores.
+function Get-NativeMemoryPolicy([string]$path,[bool]$legacy) {
+    if (-not (Test-Path -LiteralPath $path)) { return [pscustomobject]@{claude=$legacy;codex=$legacy;retired=@()} }
+    $policy = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($policy.claude -isnot [bool] -or $policy.codex -isnot [bool] -or $null -eq $policy.retired) { throw 'Invalid native memory policy' }
+    foreach ($item in $policy.retired) {
+        if ($item -isnot [string] -or $item -notmatch '^memory/(claude-handoff|claude-handoff-archive|codex-handoff)/[^:*?\x00-\x1f]+\.md$' -or $item -match '(^|/)\.\.?(/|$)|\\') { throw 'Invalid retired memory path' }
+    }
+    return $policy
+}
+function Test-RetiredMemory([string]$relative) {
+    return ($relative.Replace('\','/') -in @($memoryPolicy.retired))
+}
+function Copy-ClaudeArchive([string]$source,[string]$target) {
+    if (-not $memoryPolicy.claude -or -not (Test-Path -LiteralPath $source)) { return }
+    foreach ($file in Get-ChildItem -LiteralPath $source -File -Recurse) {
+        $rel = $file.FullName.Substring($source.TrimEnd('\').Length).TrimStart('\')
+        if (Test-RetiredMemory (Join-Path 'memory\claude-handoff' $rel)) { continue }
+        $dest = Join-Path $target $rel
+        Ensure-Dir (Split-Path -Parent $dest)
+        Copy-Item -LiteralPath $file.FullName -Destination $dest -Force
+    }
+}
+function Install-LocalRunner {
+    # Execution is local; the shared vault contains data, not the code that hooks run.
+    # Keep the exact source hash in the local launcher, refreshed only on Initialize.
+    Ensure-Dir $MirrorRoot
+    $code = Join-Path $MirrorRoot 'dotori-local-core.ps1'
+    $source = [IO.Path]::GetFullPath($PSCommandPath)
+    if ($source -ne [IO.Path]::GetFullPath($code)) {
+        Write-Utf8 $code ([IO.File]::ReadAllText($source,[Text.Encoding]::UTF8))
+    }
+    $params = [ordered]@{VaultRoot=$VaultRoot;ClaudeRoot=[IO.Path]::GetFullPath($ClaudeRoot);ClaudeHome=[IO.Path]::GetFullPath($ClaudeHome);CodexHome=[IO.Path]::GetFullPath($CodexHome);
+        AntigravityHome=[IO.Path]::GetFullPath($AntigravityHome);MirrorRoot=$MirrorRoot;MachineKey=$machine;ExtraWorkspace=@($ExtraWorkspace);
+        StaleHandoffDays=$StaleHandoffDays;KeepBackups=$KeepBackups}
+    $json = $params | ConvertTo-Json -Depth 4 -Compress
+    $launcher = @'
+$ErrorActionPreference = 'Stop'
+$core = Join-Path $PSScriptRoot 'dotori-local-core.ps1'
+if ((Get-FileHash -LiteralPath $core -Algorithm SHA256).Hash -ne '__HASH__') { throw 'DOTORI local core hash mismatch; review and Initialize explicitly.' }
+$config = ConvertFrom-Json '__CONFIG__'
+$bound = @{}
+foreach ($p in $config.PSObject.Properties) { $bound[$p.Name] = $p.Value }
+& $core -Mode Sync @bound
+exit $LASTEXITCODE
+'@
+    $launcher = $launcher.Replace('__HASH__',(Hash-File $code)).Replace('__CONFIG__',$json.Replace("'","''"))
+    Write-Utf8 $localRunner $launcher -Bom
 }
 function Prune-Backups {
     $root = $backupRoot
@@ -554,17 +671,19 @@ function Add-HookCommand([string]$jsonPath, [string]$command, [string]$hookName 
         return
     }
     $j = Get-Content -LiteralPath $jsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if (-not $j.hooks) { $j | Add-Member NoteProperty hooks ([pscustomobject]@{}) }
-    if (-not $j.hooks.$hookName) { $j.hooks | Add-Member NoteProperty $hookName @() }
-    $groups = @($j.hooks.$hookName)
-    if ($groups.Count -eq 0) { $groups = @([pscustomobject]@{ hooks = @() }) }
-    $hooks = @($groups[0].hooks)
-    $hooks = @($hooks | Where-Object { $_.command -notmatch 'setup-ai-shared-sync\.ps1' -and $_.command -notmatch 'sync-ai-shared\.ps1' })
-    if (-not ($hooks | Where-Object { $_.command -eq $command })) {
-        $hooks += [pscustomobject]@{ type = 'command'; command = $command }
+    if (-not $j.PSObject.Properties['hooks']) { $j | Add-Member NoteProperty hooks ([pscustomobject]@{}) }
+    elseif ($null -eq $j.hooks) { $j.hooks = [pscustomobject]@{} }
+    if (-not $j.hooks.PSObject.Properties[$hookName]) { $j.hooks | Add-Member NoteProperty $hookName @() }
+    $legacyCommand = 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + $syncScript + '" -Mode Sync'
+    $groups = @()
+    foreach ($group in @($j.hooks.$hookName)) {
+        $before = @($group.hooks)
+        $group.hooks = @($before | Where-Object { $_.command -ne $legacyCommand -and $_.command -ne $command })
+        if ($group.hooks.Count -gt 0 -or $before.Count -eq 0) { $groups += $group }
     }
-    $groups[0].hooks = $hooks
-    $j.hooks.$hookName = $groups
+    # DOTORI owns its own matcher-free group. Never attach it to another hook's matcher.
+    $groups += [pscustomobject]@{ hooks = @([pscustomobject]@{type='command';command=$command}) }
+    $j.hooks.$hookName = @($groups)
     # Only write when the result actually differs. Every write here is a full
     # ConvertFrom-Json/ConvertTo-Json round trip of somebody's live runtime settings, and
     # PowerShell 5.1's serializer is not lossless (it escapes non-ASCII to \uXXXX,
@@ -811,6 +930,16 @@ function Invoke-MirrorCommit([string]$summary) {
     }
 }
 
+if ($Mode -eq 'SealSkill') {
+    if ($SkillName -notmatch '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$') { throw 'SealSkill needs an explicit -SkillName' }
+    $folder = Join-Path $skills $SkillName
+    if (-not (Validate-Skill (Join-Path $folder 'SKILL.md') $SkillName)) { throw 'Invalid skill' }
+    $inventory = @(Get-SkillInventory $folder)
+    Write-Utf8 (Join-Path $folder '_dotori-bundle.json') ([ordered]@{schema=1;files=$inventory} | ConvertTo-Json -Depth 5)
+    $null = Assert-SkillBundle $folder
+    Write-Host "Sealed $SkillName ($($inventory.Count) files); now run Sync"
+    return
+}
 if (-not (Test-Path -LiteralPath $VaultRoot)) {
     if ($Mode -eq 'Initialize') {
         # Create the vault folder, but not the road to it. The default path points inside
@@ -907,16 +1036,43 @@ $projectState = Join-Path $MirrorRoot 'memory-project.txt'
 if (-not $PSBoundParameters.ContainsKey('MemoryProject') -and (Test-Path -LiteralPath $projectState)) {
     $MemoryProject = ([IO.File]::ReadAllText($projectState, [Text.Encoding]::UTF8)).Trim()
 }
+$policyPath = Join-Path $shared 'memory-policy.json'
+$policySeen = Join-Path $MirrorRoot 'memory-policy-seen'
+$oldManifests = @(Get-ChildItem -LiteralPath (Join-Path $shared 'sync') -Filter 'sync-manifest-*.json' -File -ErrorAction SilentlyContinue)
+$legacyMemory = (-not (Test-Path -LiteralPath $policySeen)) -and $oldManifests.Count -gt 0
+foreach ($entry in $oldManifests) {
+    try { if ((Get-Content -LiteralPath $entry.FullName -Raw -Encoding UTF8 | ConvertFrom-Json).schema -ge 3) { $legacyMemory = $false; break } }
+    catch { $legacyMemory = $false; break }
+}
+$memoryPolicy = Get-NativeMemoryPolicy $policyPath $legacyMemory
+# Retired paths are monotonic on each updated PC. A delayed old cloud policy does
+# not silently re-enable restoration after this PC has observed a retirement.
+$localRetired = @()
+if (Test-Path -LiteralPath $policySeen) {
+    $prior = Get-Content -LiteralPath $policySeen -Raw -Encoding UTF8 | ConvertFrom-Json
+    $localRetired = @($prior.retired | Where-Object { $_ })
+}
+$memoryPolicy.retired = @(@($memoryPolicy.retired) + $localRetired | Sort-Object -Unique)
+if ($Mode -ne 'Report') {
+    if (-not (Test-Path -LiteralPath $policyPath) -and -not (Test-Path -LiteralPath $policySeen) -and ($legacyMemory -or $oldManifests.Count -eq 0)) {
+        Write-Utf8 $policyPath ($memoryPolicy | ConvertTo-Json -Depth 4)
+    }
+    if (Test-Path -LiteralPath $policyPath) {
+        $seenText = [ordered]@{retired=@($memoryPolicy.retired)} | ConvertTo-Json -Depth 4
+        if (-not (Test-Path -LiteralPath $policySeen) -or [IO.File]::ReadAllText($policySeen) -cne $seenText) { Write-Utf8 $policySeen $seenText }
+    }
+}
 $memSelection = Get-MemoryRoot $ClaudeHome $MemoryProject
-$memRoot = $memSelection.Root
-$memSkipped = @($memSelection.Skipped)
+$memRoot = if ($memoryPolicy.claude) { $memSelection.Root } else { $null }
+$memSkipped = if ($memoryPolicy.claude) { @($memSelection.Skipped) } else { @() }
+$memSkipped = @($memSkipped | Where-Object { $_ })
 
 if ($Mode -eq 'Report') {
     # Everything this prints is derived from the same variables the real run uses, so it
     # cannot drift from what actually happens by describing it separately. It writes
     # nothing - tests/Wave0.Tests.ps1 asserts that by listing the whole tree before and
     # after, because a dry run that quietly touches something is worse than none at all.
-    $hookLine = 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + $syncScript + '" -Mode Sync'
+    $hookLine = 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + $localRunner + '"'
     function Show-Target([string]$label, [string]$path, [bool]$exists) {
         $state = if ($exists) { 'present' } else { 'MISSING - would be skipped' }
         Write-Host ("  {0,-22} {1}" -f ($label + ':'), $path)
@@ -974,16 +1130,17 @@ if ($Mode -eq 'Report') {
     Write-Host '  agents\, skills\, memory\, sync\ are created if absent.'
     Write-Host '  Missing memory library guides are seeded; existing notes and guides are retained.'
     Write-Host '  Your existing agents and skills are copied in from the runtime homes above,'
-    Write-Host '  and from then on the vault is the source: a local edit to a published copy'
-    Write-Host '  is overwritten on the next run. Edit the vault copy, not the runtime copy.'
+    Write-Host '  Edit skill sources in the vault and SealSkill explicitly; changed local copies are held.'
     Write-Host ("  This script is installed to {0}" -f $installTarget)
+    Write-Host ("  Hooks use a pinned local copy under {0}" -f $MirrorRoot)
     Write-Host '  No human vault is created. That folder is yours, and this never touches it.'
     Write-Host ''
 
     Write-Host 'What it does NOT do' -ForegroundColor Cyan
     Write-Host '  No network calls. Nothing is uploaded; the vault is a folder your own sync'
-    Write-Host '  client happens to replicate. No files are deleted, here or in the vault.'
+    Write-Host '  client happens to replicate. Report does not modify any files.'
     Write-Host '  No git remote is added unless you pass -VaultGitOrigin.'
+    Write-Host ('  Native memory policy: Claude=' + $memoryPolicy.claude + ', Codex=' + $memoryPolicy.codex)
     Write-Host ('  Nothing is written outside the vault except the runtime homes above' +
         $(if ($ExtraWorkspace) { ' and the -ExtraWorkspace folders you named.' } else { '.' }))
     Write-Host ''
@@ -1086,11 +1243,21 @@ Link to a relevant archived record from a reading note when it explains a decisi
             if (-not (Test-Path -LiteralPath $guide -PathType Leaf)) { throw }
         }
     }
-    Copy-Tree (Join-Path $ClaudeHome 'agents') $agents
-    if ($hasClaudeRoot) { Copy-Tree (Join-Path $ClaudeRoot '.claude\skills') $skills }
-    Copy-Tree (Join-Path $ClaudeHome 'skills') $skills
+    if (Test-Path -LiteralPath (Join-Path $ClaudeHome 'agents')) {
+        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $ClaudeHome 'agents') -File -Filter '*.md') {
+            if (-not (Test-Path -LiteralPath (Join-Path $agents $file.Name))) { Copy-Item -LiteralPath $file.FullName -Destination $agents }
+        }
+    }
+    foreach ($root in @((Join-Path $ClaudeRoot '.claude\skills'),(Join-Path $ClaudeHome 'skills'))) {
+        if (Test-Path -LiteralPath $root) {
+            foreach ($folder in Get-ChildItem -LiteralPath $root -Directory) {
+                $target = Join-Path $skills $folder.Name
+                if (-not (Test-Path -LiteralPath $target) -and -not (Test-Path -LiteralPath (Join-Path $folder.FullName '_dotori-bundle.json'))) { Copy-Item -LiteralPath $folder.FullName -Destination $target -Recurse -Force }
+            }
+        }
+    }
     # Primary memory is reconciled below, with its index renamed per machine.
-    if ($hasCodex) { Copy-Tree (Join-Path $CodexHome 'memories\claude-handoff') $memory }
+    # Received Claude archive in Codex is an output, not an independent source.
     # CLAUDE.md / AGENTS.md are deliberately NOT copied here: a second durable copy of the
     # operating rules would compete with the shared source (design rule "no competing copies").
     $rules = @"
@@ -1209,6 +1376,7 @@ $conflicts = @()
 # count $agentRecords/$skillRecords report every run regardless of whether anything moved.
 $sourceChanges = 0
 $invalidSkillFolders = @()
+$blockedAgents = @(); $heldSkills = @(); $heldSkillRecords = @()
 
 # Claude agents are stored as Markdown in Claude and converted to TOML for Codex.
 # The shared Markdown copy is the canonical source; Claude itself is never modified.
@@ -1247,101 +1415,63 @@ Get-ChildItem -LiteralPath $agents -File -Filter '*.md' | ForEach-Object {
     if ($hasCodex) {
         $codexOut = Join-Path (Join-Path $CodexHome 'agents') ($agentName + '.toml')
         Ensure-Dir (Split-Path $codexOut)
-        $toml = Convert-ClaudeAgentToToml ([IO.File]::ReadAllText($_.FullName, [Text.Encoding]::UTF8)) $agentName
-        Write-Utf8 $codexOut $toml
-        $codexHash = Hash-File $codexOut
+        $toml = $null
+        try {
+            $toml = Convert-ClaudeAgentToToml ([IO.File]::ReadAllText($_.FullName, [Text.Encoding]::UTF8)) $agentName
+
+        } catch {
+            $reason = $_.Exception.Message
+            $previous = $oldFiles[$agentRel]
+            if ((Test-Path -LiteralPath $codexOut) -and $previous -and $previous.codex -and (Hash-File $codexOut) -eq $previous.codex) {
+                $q = Join-Path (Join-Path $MirrorRoot 'blocked-agents') ($agentName + '-' + [Guid]::NewGuid().ToString('N') + '.toml')
+                Ensure-Dir (Split-Path -Parent $q)
+                Move-Item -LiteralPath $codexOut -Destination $q
+                $reason += '; prior generated copy quarantined locally'
+            } elseif (Test-Path -LiteralPath $codexOut) { $reason += '; existing unowned Codex definition left in place: review manually' }
+            $blockedAgents += ($agentName + ': ' + $reason)
+            Write-Warning $reason
+        }
+        if ($toml) { Write-Utf8 $codexOut $toml; $codexHash = Hash-File $codexOut }
     }
     $agentRecords += [pscustomobject]@{ relative=$agentRel; shared=(Hash-File $_.FullName); claude=(Hash-File $claudeOut); codex=$codexHash }
 }
 
-# Skills: auto-adopt Claude changes only when the shared copy was not edited.
-$claudeSkillRoots = @(
-    (Join-Path $ClaudeRoot '.claude\skills'),
-    (Join-Path $ClaudeHome 'skills')
-)
-foreach ($root in $claudeSkillRoots) {
-    if (-not (Test-Path -LiteralPath $root)) { continue }
-    Get-ChildItem -LiteralPath $root -File -Recurse | ForEach-Object {
-        $rel = $_.FullName.Substring($root.Length).TrimStart('\')
-        $sharedFile = Join-Path $skills $rel
-        $oldRec = $oldFiles[$rel]
-        $sharedHash = Hash-File $sharedFile
-        $sourceHash = Hash-File $_.FullName
-        $oldShared = if ($oldRec) { $oldRec.shared } else { $null }
-        $oldSource = if ($oldRec) { $oldRec.claude } else { $null }
-        if ($sourceHash -and $oldSource -and $sourceHash -ne $oldSource -and $sharedHash -eq $oldShared) {
-            Ensure-Dir (Split-Path $sharedFile); Copy-Item $_.FullName $sharedFile -Force; $sharedHash = Hash-File $sharedFile; $sourceChanges++
-        } elseif ($sourceHash -and $oldSource -and $sourceHash -ne $oldSource -and $sharedHash -ne $oldShared -and $sourceHash -ne $sharedHash) {
-            $conflicts += $rel
-        }
-        if (-not (Test-Path -LiteralPath $sharedFile)) { Ensure-Dir (Split-Path $sharedFile); Copy-Item $_.FullName $sharedFile -Force; $sharedHash = Hash-File $sharedFile; $sourceChanges++ }
-    }
-}
-
+# Imported skills are seeded only by Initialize. Edit and seal the vault source.
+$extraMissing = @()
 # Validate the shared skill contract before propagating to either AI.
 Get-ChildItem -LiteralPath $skills -Directory | ForEach-Object {
     $skillFile = Join-Path $_.FullName 'SKILL.md'
     if (-not (Validate-Skill $skillFile $_.Name)) { $invalidSkillFolders += $_.Name }
 }
 
-# Shared skills are authoritative for both consumers after conflict checks.
-Get-ChildItem -LiteralPath $skills -File -Recurse | ForEach-Object {
-    $rel = $_.FullName.Substring($skills.Length).TrimStart('\')
-    $folder = ($rel -split '\\')[0]
-    if (($conflicts -contains $rel) -or ($invalidSkillFolders -contains $folder)) { return }
-    # Always publish to the primary Claude skills home (~/.claude/skills), the same
-    # unconditional target agents use above. The $ClaudeRoot\.claude\skills copy is an
-    # extra legacy location only present when $hasClaudeRoot. Without this $ClaudeHome
-    # write a machine with no Documents\Claude (e.g. cwd F:\) never received any skills
-    # locally even though the shared folder had them.
-    $claudeSkillOut = Join-Path (Join-Path $ClaudeHome 'skills') $rel
-    Ensure-Dir (Split-Path $claudeSkillOut)
-    Copy-Item $_.FullName $claudeSkillOut -Force
-    $claudeHash = Hash-File $claudeSkillOut
-    if ($hasClaudeRoot) {
-        $claudeOut = Join-Path (Join-Path $ClaudeRoot '.claude\skills') $rel
-        Ensure-Dir (Split-Path $claudeOut)
-        Copy-Item $_.FullName $claudeOut -Force
-    }
-    $codexHash = $null
-    if ($hasCodex) {
-        $codexOut = Join-Path (Join-Path $CodexHome 'skills') $rel
-        Ensure-Dir (Split-Path $codexOut)
-        Copy-Item $_.FullName $codexOut -Force
-        $codexHash = Hash-File $codexOut
-    }
-    # Publish to Antigravity workspace skills (.agents/skills)
-    $antigravitySkillOut = Join-Path (Join-Path $VaultRoot '.agents\skills') $rel
-    Ensure-Dir (Split-Path $antigravitySkillOut)
-    Copy-Item $_.FullName $antigravitySkillOut -Force
-    # And to the global plugin, so the skills are there in every Antigravity workspace,
-    # not only when the vault itself is the open folder. A plugin's skills\ folder is
-    # discovered with its rules (Antigravity's own guide, docs/plugins.md).
-    if ($hasAntigravity) {
-        $agPluginSkillOut = Join-Path (Join-Path $antigravityPlugin 'skills') $rel
-        Ensure-Dir (Split-Path $agPluginSkillOut)
-        Copy-Item $_.FullName $agPluginSkillOut -Force
-    }
-
-    # Only the workspaces the operator named. A missing one is skipped with a warning,
-    # the same as a missing runtime - this runs at session start and must not take the
-    # session down because a folder moved.
-    foreach ($ws in $ExtraWorkspace) {
-        if (-not $ws) { continue }
-        if (-not (Test-Path -LiteralPath $ws)) {
-            if ($extraMissing -notcontains $ws) { $extraMissing += $ws }
-            continue
+# Skill bundles are verified as a whole before any target is touched.
+foreach ($folder in Get-ChildItem -LiteralPath $skills -Directory) {
+    if ($invalidSkillFolders -contains $folder.Name) { continue }
+    $snap = Join-Path $MirrorRoot ('bundle-stage-' + [Guid]::NewGuid().ToString('N'))
+    try {
+        $null = Assert-SkillBundle $folder.FullName
+        Ensure-Dir $MirrorRoot
+        Copy-Item -LiteralPath $folder.FullName -Destination $snap -Recurse -Force
+        $null = Assert-SkillBundle $snap
+        $targets = @((Join-Path $ClaudeHome 'skills'),(Join-Path $VaultRoot '.agents\skills'))
+        if ($hasClaudeRoot) { $targets += (Join-Path $ClaudeRoot '.claude\skills') }
+        if ($hasCodex) { $targets += (Join-Path $CodexHome 'skills') }
+        if ($hasAntigravity) { $targets += (Join-Path $antigravityPlugin 'skills') }
+        foreach ($ws in $ExtraWorkspace) { if ($ws -and (Test-Path -LiteralPath $ws)) { $targets += (Join-Path $ws '.agents\skills') } elseif ($ws) { Write-Warning ('Extra workspace not found: ' + $ws) } }
+        foreach ($target in $targets) { Publish-SkillBundle $snap (Join-Path $target $folder.Name) }
+        foreach ($f in Get-ChildItem -LiteralPath $snap -File -Recurse -Force) {
+            $rel = $folder.Name + '\' + $f.FullName.Substring($snap.Length).TrimStart('\')
+            $skillRecords += [pscustomobject]@{relative=$rel;shared=(Hash-File $f.FullName);claude=(Hash-File (Join-Path (Join-Path $ClaudeHome 'skills') $rel));codex=$(if ($hasCodex) {Hash-File (Join-Path (Join-Path $CodexHome 'skills') $rel)})}
         }
-        $extraSkillOut = Join-Path (Join-Path $ws '.agents\skills') $rel
-        Ensure-Dir (Split-Path $extraSkillOut)
-        Copy-Item $_.FullName $extraSkillOut -Force
+    } catch {
+        $heldSkills += ($folder.Name + ': ' + $_.Exception.Message)
+        # retain old baseline for a held bundle
+        $heldSkillRecords += @($oldFiles.Values | Where-Object { $_.relative -like ($folder.Name + '\*') })
+        Write-Warning ("Held skill bundle " + $folder.Name + ': ' + $_.Exception.Message)
+    } finally {
+        if (Test-Path -LiteralPath $snap) { Remove-Item -LiteralPath $snap -Recurse -Force }
     }
-    $skillRecords += [pscustomobject]@{ relative=$rel; shared=(Hash-File $_.FullName); claude=$claudeHash; codex=$codexHash }
 }
-foreach ($ws in $extraMissing) {
-    Write-Warning ("Extra workspace not found, no skills published there: $ws")
-}
-
 # Publish Antigravity rules as a global user plugin: plugins\dotori\plugin.json plus
 # rules\AGENTS.md under $AntigravityHome. Antigravity's own guide names the global config
 # root and a plugin's rules\ folder as where always-on rules live; a GEMINI.md is only a
@@ -1439,6 +1569,7 @@ if ($memRoot) {
         $sharedFile = Join-Path $memory $name
         $localFile = Join-Path $memRoot $name
         $rel = Join-Path $memoryRel $name
+        if (Test-RetiredMemory $rel) { continue }
         $oldRec = $oldFiles[$rel]
         $oldShared = if ($oldRec) { $oldRec.shared } else { $null }
         $oldLocal = if ($oldRec) { $oldRec.claude } else { $null }
@@ -1482,7 +1613,7 @@ if ($memRoot) {
     }
 
     # A pulled memory the local index does not list is invisible to recall.
-    if ($pulledForIndex.Count) {
+    if ($pulledForIndex.Count -and -not (Test-RetiredMemory (Join-Path $memoryRel $sharedIndexName))) {
         $indexPath = Join-Path $memRoot $localIndexName
         $indexText = ''
         if (Test-Path -LiteralPath $indexPath) { $indexText = [IO.File]::ReadAllText($indexPath, [Text.Encoding]::UTF8) }
@@ -1513,6 +1644,7 @@ if ($memRoot) {
     $oldLocal = if ($oldRec) { $oldRec.claude } else { $null }
     $sh = Hash-File $sharedIndexPath
     $lh = Hash-File $indexPath
+    if (Test-RetiredMemory $relIndex) { $sh = $null; $lh = $null }
     if ($sh -and $lh -and $sh -eq $lh) {
         # already in sync
     } elseif ($lh -and -not $sh) {
@@ -1560,7 +1692,7 @@ if ($memRoot) {
 $codexResult = [pscustomobject]@{Pushed=0; Pulled=0; Normalized=0; Conflicts=@(); Records=@()}
 $codexMemoryRoot = Join-Path $CodexHome 'memories'
 $codexMemoryRel = Join-Path 'memory\codex-handoff' $machine
-if ($hasCodex -and (Test-Path -LiteralPath $codexMemoryRoot)) {
+if ($memoryPolicy.codex -and $hasCodex -and (Test-Path -LiteralPath $codexMemoryRoot)) {
     $codexResult = Sync-MemoryTree $codexMemoryRoot (Join-Path $shared $codexMemoryRel) $codexMemoryRel 'codex' -Recursive
     $memoryRecords += $codexResult.Records
     $memConflicts += $codexResult.Conflicts
@@ -1576,8 +1708,14 @@ foreach ($archiveRoot in $memSkipped) {
 }
 
 $conflicts += $memConflicts
-$records = @($agentRecords + $skillRecords + $memoryRecords)
-if ($hasCodex) { Copy-Tree $memory (Join-Path $CodexHome 'memories\claude-handoff') }
+$memRecorded = @{}; foreach ($r in $memoryRecords) { $memRecorded[$r.relative] = $true }
+foreach ($r in $oldFiles.Values) {
+    if ($r.relative.Replace('\','/') -match '^memory/(claude-handoff|claude-handoff-archive|codex-handoff)/' -and -not $memRecorded.ContainsKey($r.relative)) {
+        $memoryRecords += $r
+    }
+}
+$records = @($agentRecords + $skillRecords + $heldSkillRecords + $memoryRecords)
+if ($hasCodex) { Copy-ClaudeArchive $memory (Join-Path $CodexHome 'memories\claude-handoff') }
 
 # Lifecycle drift. The status field is a convention the AIs follow, not something the
 # harness enforces, so a session that rewrites a memory can silently drop it. Reporting
@@ -1713,12 +1851,12 @@ $skillFolderCount = @($skillRecords | ForEach-Object { ($_.relative -split '\\')
 # nothing is published there rather than inventing a path that may never be read.
 $runtimeLines = @()
 $runtimeLines += ('claude agents=' + $agentRecords.Count + ' skills=' + $skillFolderCount)
-$runtimeLines += ('codex ' + $(if ($hasCodex) { 'agents=' + $agentRecords.Count + ' skills=' + $skillFolderCount } else { 'absent' }))
+$runtimeLines += ('codex ' + $(if ($hasCodex) { 'agents=' + @($agentRecords | Where-Object codex).Count + ' skills=' + $skillFolderCount } else { 'absent' }))
 $runtimeLines += ('antigravity agents=n/a skills=' + $skillFolderCount)
 $runtimeSummary = $runtimeLines -join ' | '
 
 $manifest = [ordered]@{
-    schema = 2
+    schema = 3
     updated = (Get-Date).ToString('o')
     source = $shared
     # Identifies the installation that wrote this manifest. Read back on the next run: a
@@ -1750,6 +1888,9 @@ $log = @("# AI shared sync log", "", (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), "
     "Machine: $machine",
     "Conflicts: $($conflicts.Count)",
     "Invalid skill folders: $($invalidSkillFolders.Count)",
+    "Held skill bundles: $($heldSkills.Count)",
+    "Blocked Codex agents: $($blockedAgents.Count)",
+    "Native memory policy: claude=$($memoryPolicy.claude), codex=$($memoryPolicy.codex), retired=$(@($memoryPolicy.retired).Count)",
     "Mirror: $gitStatus",
     ("Vault location: $VaultRoot (" + $(if ($syncService) { $syncService } else { 'no sync service recognised' }) + ")"),
     "Lifecycle: $lifecycleSummary",
@@ -1811,6 +1952,8 @@ if ($cloudConflictCopies.Count) {
     $log += ($cloudConflictCopies | ForEach-Object { '- ' + $_ })
 }
 if ($invalidSkillFolders.Count) { $log += ''; $log += '## Invalid skill folders'; $log += ($invalidSkillFolders | ForEach-Object { '- ' + $_ }) }
+if ($heldSkills.Count) { $log += ''; $log += '## Held skill bundles'; $log += $heldSkills }
+if ($blockedAgents.Count) { $log += ''; $log += '## Blocked Codex agents'; $log += $blockedAgents }
 Write-Utf8 $logPath ($log -join "`r`n")
 
 # Install the same sync command on both SessionStart (pull latest at start) and Stop
@@ -1820,8 +1963,9 @@ Write-Utf8 $logPath ($log -join "`r`n")
 # outside the mode check, so the Stop hook - which fires after every turn, not once per
 # session - re-entered the installer and rewrote the runtime's settings file continuously.
 # The hook, once written, persists; if it is ever removed, run -Mode Initialize again.
-$hookCommand = 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + $syncScript + '" -Mode Sync'
+$hookCommand = 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + $localRunner + '"'
 if ($Mode -eq 'Initialize') {
+    Install-LocalRunner
     Add-HookCommand (Join-Path $ClaudeHome 'settings.json') $hookCommand 'SessionStart'
     Add-HookCommand (Join-Path $ClaudeHome 'settings.json') $hookCommand 'Stop'
     if ($hasCodex) {
@@ -1845,20 +1989,11 @@ if ($hooksSkipped.Count) {
     }
 }
 Prune-Backups
-# Keep the copy installed in the vault in step with this script when invoked from outside.
-# When this script is already running from scripts\, source and destination are identical.
-$runningScript = [IO.Path]::GetFullPath($PSCommandPath)
-$installedScript = [IO.Path]::GetFullPath($installTarget)
-if (-not [String]::Equals($runningScript, $installedScript, [StringComparison]::OrdinalIgnoreCase)) {
-    Ensure-Dir (Split-Path $installTarget)
-    Copy-Item -LiteralPath $PSCommandPath -Destination $installTarget -Force
-}
-
 # A Stop hook fires after every turn, not just once per session. Printing the full
 # report every time would flood the transcript with a no-op block on turns that touched
 # no shared asset. Full detail still lands in sync-log.md regardless - this only trims
 # what gets echoed back into the conversation.
-$hasNews = ($conflicts.Count -gt 0) -or ($invalidSkillFolders.Count -gt 0) -or
+$hasNews = ($conflicts.Count -gt 0) -or ($invalidSkillFolders.Count -gt 0) -or ($heldSkills.Count -gt 0) -or ($blockedAgents.Count -gt 0) -or
     ($missingStatus.Count -gt 0) -or ($unevidenced.Count -gt 0) -or
     ($legacyPromoted.Count -gt 0) -or
     ($staleHandoff.Count -gt 0) -or ($candidatesWaiting.Count -gt 0) -or
@@ -1866,31 +2001,6 @@ $hasNews = ($conflicts.Count -gt 0) -or ($invalidSkillFolders.Count -gt 0) -or
     ($codexResult.Pushed -gt 0) -or ($codexResult.Pulled -gt 0) -or ($codexResult.Normalized -gt 0) -or
     ($archivePushed -gt 0) -or ($archivePulled -gt 0) -or ($archiveNormalized -gt 0) -or $codexRulesPublished -or
     ($sourceChanges -gt 0) -or ($gitStatus -ne 'no changes') -or ($newHandoff.Count -gt 0)
-
-# Rebuild the FTS5 search index only when something actually changed - it's a
-# derived artifact (see the SQLite FTS index design note in 02_Dev\AI\AI-Shared-Brain),
-# not worth touching on no-op syncs. Kept ASCII on purpose: this file has no BOM, so
-# PowerShell 5.1 decodes it as ANSI and any non-ASCII literal here becomes mojibake.
-# A failure here must never take down the rest of the sync.
-if ($hasNews) {
-    $indexScript = Join-Path $shared 'scripts\build-brain-index.py'
-    $python = Get-Command python -ErrorAction SilentlyContinue
-    # Only mention python when there is actually an index script to run. The warning used
-    # to fire whenever python was absent, which meant an install that never had the index
-    # scripts in the first place complained every session about a missing dependency for a
-    # feature it does not have.
-    if (Test-Path -LiteralPath $indexScript) {
-        if ($python) {
-            try {
-                & $python.Source $indexScript --vault-root $shared 2>&1 | Out-Null
-            } catch {
-                Write-Warning ('Brain index rebuild skipped: ' + $_.Exception.Message)
-            }
-        } else {
-            Write-Warning 'Brain index rebuild skipped: python not found on PATH.'
-        }
-    }
-}
 
 if ($hasNews) {
     Write-Host ('Shared source: ' + $shared) -ForegroundColor Green
@@ -1927,7 +2037,7 @@ if ($Mode -eq 'Initialize') {
     Write-Host 'Installed. What you have now' -ForegroundColor Cyan
     if ($runtimeNames.Count -gt 1) {
         Write-Host ("  On this machine   {0} now read the same skills and agent" -f ($runtimeNames -join ', '))
-        Write-Host '                    definitions, from the vault. Teach one, and the'
+        Write-Host '                    definitions from the vault. Check held bundles and blocked agents.'
         Write-Host '                    others have it the next time you open them.'
     } else {
         Write-Host ("  On this machine   Only {0} was found, so there is nothing to share with" -f ($runtimeNames -join ', '))

@@ -17,6 +17,8 @@ The lifecycle field is authoritative. A folder is physical placement, not status
 
 ## Runtime stores
 
+Fresh vaults must explicitly enable native stores in memory-policy.json. See [hardening](hardening.md#native-memory-policy). Existing schema-2 vaults retain their former default on migration.
+
 - Claude's primary project is chosen by the newest memory file, or explicitly by
   `-MemoryProject`. The directory name is stored in `MirrorRoot/memory-project.txt`; an
   explicit empty value clears the pin. `Report` shows the selection without changing it.

@@ -225,7 +225,7 @@ your current state; `.\tool\brain-git.ps1 log --oneline` will show it. If you wa
 braces, copy `sync\` and `memory\` somewhere outside the vault first.
 
 **3. Replace the two scripts in the vault** with the ones from this repository — the shim at
-the vault root, the implementation in `scripts\`. Keep the shim's path exactly as it is:
+the vault root, the implementation in `scripts\`. Keep the shim's path exactly as it is for manual commands:
 every machine has that path baked into its session hook, and a machine whose hook is broken
 can never run the sync that would deliver the fix.
 
@@ -277,3 +277,8 @@ Put the previous scripts back and run a sync. Nothing was deleted: the old-key f
 still there, the new-key files become the stale ones, and memory is untouched either way.
 The git mirror has every state in between if you want a specific one —
 `.\tool\brain-git.ps1 log --oneline` then `checkout`.
+
+
+## Schema 3 migration
+
+Before enabling the new hooks or relying on policy, read [hardening](hardening.md). Review and explicitly seal each skill on the author PC, migrate all machines using Initialize, and verify the local runner path. Do not edit the global execution policy.

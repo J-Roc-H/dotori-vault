@@ -53,6 +53,7 @@ $common = @{
 
 ~~~powershell
 .\tool\scripts\sync-ai-shared.ps1 -Mode Report @common
+.\tool\scripts\sync-ai-shared.ps1 -Mode SealSkill -VaultRoot $v -SkillName demo-check
 .\tool\scripts\sync-ai-shared.ps1 -Mode Initialize @common
 Get-FileHash "$v\skills\demo-check\SKILL.md", "$c\skills\demo-check\SKILL.md", "$x\skills\demo-check\SKILL.md"
 Get-Content "$c\CLAUDE.md", "$x\AGENTS.md"
@@ -67,6 +68,7 @@ settings do not exist; that is deliberate.
 ~~~powershell
 Add-Content "$v\user-rules.md" '- Review before changing any file.'
 Add-Content "$v\skills\demo-check\SKILL.md" 'Compare the result against the source.'
+.\tool\scripts\sync-ai-shared.ps1 -Mode SealSkill -VaultRoot $v -SkillName demo-check
 .\tool\scripts\sync-ai-shared.ps1 -Mode Sync @common
 Get-FileHash "$v\skills\demo-check\SKILL.md", "$c\skills\demo-check\SKILL.md", "$x\skills\demo-check\SKILL.md"
 Get-Content "$v\user-rules.md", "$c\CLAUDE.md", "$x\AGENTS.md"
@@ -97,6 +99,7 @@ and native memory into the vault. An approved folder is not approval of every fi
 4. Copy Codex-specific parts of AGENTS.md into source/codex-AGENTS.md and add
    the literal placeholder {{USER_RULES}} on its own line.
 5. Copy reviewed skills into skills/<skill-name>/SKILL.md with their supporting files.
+   Seal every skill on the author PC using `-Mode SealSkill -VaultRoot <vault> -SkillName <skill-name>` before Sync.
    A shared source with the same name can replace the published copy; compare names and
    contents first. Do not assume native memory or agent permissions translate across runtimes.
 6. Follow the install steps and compare the published files with your backups before

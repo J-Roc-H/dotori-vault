@@ -46,14 +46,14 @@ mkdir "$a\claude\agents", "$a\claude\skills", "$a\claude\projects\demo\memory", 
       "$a\codex", "$a\antigravity", "$a\local", "$demo\vault" -Force | Out-Null
 ```
 
-Give it one agent and one memory, so there is something to move:
+Give it one portable agent and one synthetic memory. Explicitly allow the temporary Claude memory store:
 
 ```powershell
+'{"claude":true,"codex":false,"retired":[]}' | Set-Content "$demo\vault\memory-policy.json" -Encoding UTF8
 @'
 ---
 name: demo-reviewer
 description: Checks a draft against the project standards before it ships.
-tools: Read, Glob
 ---
 
 You verify. You do not implement.
@@ -100,8 +100,9 @@ Get-Content "$a\codex\agents\demo-reviewer.toml"
 ```
 
 The agent you wrote as Markdown has been converted to the format the other runtime expects,
-with the description, instructions and parsed tools list in the generated file. This shows
-format conversion, not enforcement of equivalent permissions by Codex.
+with description and instructions intact. Add `tools: Read, Glob` to a Claude definition
+and DOTORI will hold Codex publication, because a Claude tool allowlist cannot be translated
+into an equivalent enforceable Codex restriction.
 
 ---
 
