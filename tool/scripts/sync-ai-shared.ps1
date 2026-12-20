@@ -60,6 +60,8 @@ param(
     [int]$KeepBackups = 3,
     # Pin the primary Claude project. Otherwise the newest memory FILE is selected.
     [string]$MemoryProject = '',
+    [switch]$SharedOnly,
+    [switch]$NoHooks,
     [string]$SkillName,
     [string]$Query,
     [ValidateRange(1, 100)][int]$Limit = 5
@@ -887,21 +889,27 @@ function Invoke-MirrorCommit([string]$summary) {
     $ErrorActionPreference = 'Continue'
     try {
         if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return 'git not found' }
+        function Invoke-CheckedMirrorGit {
+            $result = @(& git --git-dir=$gitDir --work-tree=$shared @args)
+            if ($LASTEXITCODE -ne 0) { throw "git $($args[0]) failed (exit $LASTEXITCODE)" }
+            return $result
+        }
         if (-not (Test-Path -LiteralPath (Join-Path $gitDir 'HEAD'))) {
             Ensure-Dir $MirrorRoot
-            & git --git-dir=$gitDir --work-tree=$shared init -b main | Out-Null
-            & git --git-dir=$gitDir --work-tree=$shared config core.autocrlf false | Out-Null
-            & git --git-dir=$gitDir --work-tree=$shared config user.name 'ai-shared-sync' | Out-Null
-            & git --git-dir=$gitDir --work-tree=$shared config user.email 'sync@localhost' | Out-Null
+            Invoke-CheckedMirrorGit init -b main | Out-Null
+            Invoke-CheckedMirrorGit config core.autocrlf false | Out-Null
+            Invoke-CheckedMirrorGit config user.name 'ai-shared-sync' | Out-Null
+            Invoke-CheckedMirrorGit config user.email 'sync@localhost' | Out-Null
             # Try to continue origin's history rather than diverge from it. Best-effort:
             # offline, no origin yet, or an unreachable repo must not block the sync session.
             if ($vaultGitOrigin) {
-                & git --git-dir=$gitDir --work-tree=$shared remote add origin $vaultGitOrigin | Out-Null
+                Invoke-CheckedMirrorGit remote add origin $vaultGitOrigin | Out-Null
                 & git --git-dir=$gitDir --work-tree=$shared fetch origin main | Out-Null
+                if ($LASTEXITCODE -ne 0) { Write-Warning "Git origin fetch failed (exit $LASTEXITCODE); retaining local history." }
                 $originHead = (& git --git-dir=$gitDir rev-parse origin/main 2>$null)
                 if ($LASTEXITCODE -eq 0 -and $originHead) {
-                    & git --git-dir=$gitDir --work-tree=$shared symbolic-ref HEAD refs/heads/main | Out-Null
-                    & git --git-dir=$gitDir update-ref refs/heads/main $originHead.Trim() | Out-Null
+                    Invoke-CheckedMirrorGit symbolic-ref HEAD refs/heads/main | Out-Null
+                    Invoke-CheckedMirrorGit update-ref refs/heads/main $originHead.Trim() | Out-Null
                 }
             }
         }
@@ -918,13 +926,13 @@ function Invoke-MirrorCommit([string]$summary) {
         # Anything several machines rewrite on their own schedule is editor state, not
         # vault content.
         Write-Utf8 $exclude ".obsidian/workspace.json`r`n.obsidian/workspace-mobile.json`r`n.obsidian/graph.json`r`n.obsidian/graph *.json`r`nsync/sync-manifest*.json`r`nsync/sync-log*.md`r`nbackups/`r`n.brain/*`r`n!.brain/README.md`r`nscripts/__pycache__/`r`n"
-        & git --git-dir=$gitDir --work-tree=$shared add -A | Out-Null
-        $pending = @(& git --git-dir=$gitDir --work-tree=$shared status --porcelain)
+        Invoke-CheckedMirrorGit add -A | Out-Null
+        $pending = @(Invoke-CheckedMirrorGit status --porcelain)
         if ($pending.Count -eq 0) { return 'no changes' }
-        & git --git-dir=$gitDir --work-tree=$shared commit -q -m $summary | Out-Null
+        Invoke-CheckedMirrorGit commit -q -m $summary | Out-Null
         return ('committed ' + $pending.Count + ' path(s)')
     } catch {
-        return ('git skipped: ' + $_.Exception.Message)
+        return ('git failed: ' + $_.Exception.Message)
     } finally {
         $ErrorActionPreference = $prev
     }
@@ -1038,6 +1046,10 @@ if (-not $PSBoundParameters.ContainsKey('MemoryProject') -and (Test-Path -Litera
 }
 $policyPath = Join-Path $shared 'memory-policy.json'
 $policySeen = Join-Path $MirrorRoot 'memory-policy-seen'
+$sharedOnlyMarker = Join-Path $MirrorRoot 'shared-only'
+if ($Mode -eq 'Sync' -and $PSBoundParameters.ContainsKey('SharedOnly')) { throw 'Set SharedOnly with Initialize, not Sync.' }
+if (-not $PSBoundParameters.ContainsKey('SharedOnly')) { $SharedOnly = Test-Path -LiteralPath $sharedOnlyMarker }
+$coreRevision = Hash-Norm $PSCommandPath
 $oldManifests = @(Get-ChildItem -LiteralPath (Join-Path $shared 'sync') -Filter 'sync-manifest-*.json' -File -ErrorAction SilentlyContinue)
 $legacyMemory = (-not (Test-Path -LiteralPath $policySeen)) -and $oldManifests.Count -gt 0
 foreach ($entry in $oldManifests) {
@@ -1067,6 +1079,35 @@ $memRoot = if ($memoryPolicy.claude) { $memSelection.Root } else { $null }
 $memSkipped = if ($memoryPolicy.claude) { @($memSelection.Skipped) } else { @() }
 $memSkipped = @($memSkipped | Where-Object { $_ })
 
+function Get-LocalSkillImports {
+    $seen = @{}
+    foreach ($root in @((Join-Path $ClaudeRoot '.claude\skills'),(Join-Path $ClaudeHome 'skills'))) {
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($folder in Get-ChildItem -LiteralPath $root -Directory) {
+            if (-not $seen.ContainsKey($folder.Name) -and -not (Test-Path -LiteralPath (Join-Path $skills $folder.Name)) -and -not (Test-Path -LiteralPath (Join-Path $folder.FullName '_dotori-bundle.json'))) {
+                $seen[$folder.Name] = $true
+                $folder
+            }
+        }
+    }
+}
+function Get-LocalAgentImports {
+    $root = Join-Path $ClaudeHome 'agents'
+    if (Test-Path -LiteralPath $root) {
+        Get-ChildItem -LiteralPath $root -File -Filter '*.md' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $agents $_.Name)) }
+    }
+}
+function Get-PeerRevisionReport {
+    foreach ($entry in $oldManifests) {
+        try {
+            $peer = Get-Content -LiteralPath $entry.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($peer.machine -eq $machine) { continue }
+            $rev = if ($peer.coreRevision) { $peer.coreRevision } else { 'unknown (older manifest)' }
+            $state = if ($peer.coreRevision -eq $coreRevision) { 'same' } elseif ($peer.coreRevision) { 'different' } else { 'unknown' }
+            "$($entry.Name): $state; last observed $($peer.updated); core $rev"
+        } catch { "$($entry.Name): unreadable" }
+    }
+}
 if ($Mode -eq 'Report') {
     # Everything this prints is derived from the same variables the real run uses, so it
     # cannot drift from what actually happens by describing it separately. It writes
@@ -1116,20 +1157,43 @@ if ($Mode -eq 'Report') {
     $settings = @((Join-Path $ClaudeHome 'settings.json'))
     if ($hasCodex) { $settings += (Join-Path $CodexHome 'hooks.json') }
     foreach ($f in $settings) {
+        if ($NoHooks) { Write-Host ("  LEAVE   {0}" -f $f); continue }
         if (Test-Path -LiteralPath $f) {
             Write-Host ("  EDIT    {0}" -f $f)
         } else {
             Write-Host ("  skip    {0} (does not exist - not created)" -f $f)
         }
     }
-    Write-Host '  Added to SessionStart and Stop:'
-    Write-Host ("    {0}" -f $hookLine)
+    if ($NoHooks) { Write-Host '  NoHooks: existing settings and hooks left unchanged.' }
+    else {
+        Write-Host '  Added to SessionStart and Stop:'
+        Write-Host ("    {0}" -f $hookLine)
+    }
     Write-Host ''
 
     Write-Host 'Inside the vault' -ForegroundColor Cyan
     Write-Host '  agents\, skills\, memory\, sync\ are created if absent.'
     Write-Host '  Missing memory library guides are seeded; existing notes and guides are retained.'
-    Write-Host '  Your existing agents and skills are copied in from the runtime homes above,'
+    Write-Host ('  SharedOnly: ' + [bool]$SharedOnly)
+    $localAgents = @(Get-LocalAgentImports)
+    if (-not $SharedOnly) {
+        foreach ($f in $localAgents) { Write-Host ('  IMPORT agent: ' + $f.FullName) }
+        foreach ($folder in @(Get-LocalSkillImports)) {
+            foreach ($f in Get-ChildItem -LiteralPath $folder.FullName -File -Recurse -Force) { Write-Host ('  IMPORT skill: ' + $f.FullName) }
+        }
+    } else { Write-Host '  No local agent or skill import; manually place reviewed assets in the vault.' }
+    $candidates = @()
+    if (Test-Path -LiteralPath $agents) { $candidates += @(Get-ChildItem -LiteralPath $agents -File -Filter '*.md') }
+    if (-not $SharedOnly) { $candidates += $localAgents }
+    if ($hasCodex) {
+        foreach ($f in $candidates) {
+            try { $null = Convert-ClaudeAgentToToml ([IO.File]::ReadAllText($f.FullName,[Text.Encoding]::UTF8)) $f.BaseName; Write-Host ('  Codex portable: ' + $f.Name) }
+            catch { Write-Host ('  Codex blocked: ' + $f.Name + ' - ' + $_.Exception.Message) }
+        }
+    }
+    Write-Host ('  Current core revision: ' + $coreRevision)
+    Write-Host '  Peers (last observed manifests only, not live verification):'
+    Get-PeerRevisionReport | ForEach-Object { Write-Host ('    ' + $_) }
     Write-Host '  Edit skill sources in the vault and SealSkill explicitly; changed local copies are held.'
     Write-Host ("  This script is installed to {0}" -f $installTarget)
     Write-Host ("  Hooks use a pinned local copy under {0}" -f $MirrorRoot)
@@ -1243,18 +1307,13 @@ Link to a relevant archived record from a reading note when it explains a decisi
             if (-not (Test-Path -LiteralPath $guide -PathType Leaf)) { throw }
         }
     }
-    if (Test-Path -LiteralPath (Join-Path $ClaudeHome 'agents')) {
-        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $ClaudeHome 'agents') -File -Filter '*.md') {
-            if (-not (Test-Path -LiteralPath (Join-Path $agents $file.Name))) { Copy-Item -LiteralPath $file.FullName -Destination $agents }
-        }
-    }
-    foreach ($root in @((Join-Path $ClaudeRoot '.claude\skills'),(Join-Path $ClaudeHome 'skills'))) {
-        if (Test-Path -LiteralPath $root) {
-            foreach ($folder in Get-ChildItem -LiteralPath $root -Directory) {
-                $target = Join-Path $skills $folder.Name
-                if (-not (Test-Path -LiteralPath $target) -and -not (Test-Path -LiteralPath (Join-Path $folder.FullName '_dotori-bundle.json'))) { Copy-Item -LiteralPath $folder.FullName -Destination $target -Recurse -Force }
-            }
-        }
+    if ($SharedOnly) {
+        Ensure-Dir $MirrorRoot
+        Write-Utf8 $sharedOnlyMarker 'true'
+    } else {
+        if (Test-Path -LiteralPath $sharedOnlyMarker) { Remove-Item -LiteralPath $sharedOnlyMarker -Force }
+        foreach ($file in @(Get-LocalAgentImports)) { Copy-Item -LiteralPath $file.FullName -Destination $agents }
+        foreach ($folder in @(Get-LocalSkillImports)) { Copy-Item -LiteralPath $folder.FullName -Destination (Join-Path $skills $folder.Name) -Recurse -Force }
     }
     # Primary memory is reconciled below, with its index renamed per machine.
     # Received Claude archive in Codex is an output, not an independent source.
@@ -1381,7 +1440,7 @@ $blockedAgents = @(); $heldSkills = @(); $heldSkillRecords = @()
 # Claude agents are stored as Markdown in Claude and converted to TOML for Codex.
 # The shared Markdown copy is the canonical source; Claude itself is never modified.
 $claudeAgentRoot = Join-Path $ClaudeHome 'agents'
-if (Test-Path -LiteralPath $claudeAgentRoot) {
+if (-not $SharedOnly -and (Test-Path -LiteralPath $claudeAgentRoot)) {
     Get-ChildItem -LiteralPath $claudeAgentRoot -File -Filter '*.md' | ForEach-Object {
         $rel = $_.Name
         $sharedFile = Join-Path $agents $rel
@@ -1447,6 +1506,7 @@ Get-ChildItem -LiteralPath $skills -Directory | ForEach-Object {
 # Skill bundles are verified as a whole before any target is touched.
 foreach ($folder in Get-ChildItem -LiteralPath $skills -Directory) {
     if ($invalidSkillFolders -contains $folder.Name) { continue }
+    $publishedTargets = @(); $target = $null
     $snap = Join-Path $MirrorRoot ('bundle-stage-' + [Guid]::NewGuid().ToString('N'))
     try {
         $null = Assert-SkillBundle $folder.FullName
@@ -1458,13 +1518,13 @@ foreach ($folder in Get-ChildItem -LiteralPath $skills -Directory) {
         if ($hasCodex) { $targets += (Join-Path $CodexHome 'skills') }
         if ($hasAntigravity) { $targets += (Join-Path $antigravityPlugin 'skills') }
         foreach ($ws in $ExtraWorkspace) { if ($ws -and (Test-Path -LiteralPath $ws)) { $targets += (Join-Path $ws '.agents\skills') } elseif ($ws) { Write-Warning ('Extra workspace not found: ' + $ws) } }
-        foreach ($target in $targets) { Publish-SkillBundle $snap (Join-Path $target $folder.Name) }
+        foreach ($target in $targets) { Publish-SkillBundle $snap (Join-Path $target $folder.Name); $publishedTargets += $target }
         foreach ($f in Get-ChildItem -LiteralPath $snap -File -Recurse -Force) {
             $rel = $folder.Name + '\' + $f.FullName.Substring($snap.Length).TrimStart('\')
             $skillRecords += [pscustomobject]@{relative=$rel;shared=(Hash-File $f.FullName);claude=(Hash-File (Join-Path (Join-Path $ClaudeHome 'skills') $rel));codex=$(if ($hasCodex) {Hash-File (Join-Path (Join-Path $CodexHome 'skills') $rel)})}
         }
     } catch {
-        $heldSkills += ($folder.Name + ': ' + $_.Exception.Message)
+        $heldSkills += ($folder.Name + ': ' + $_.Exception.Message + ' | completed destinations: ' + ($publishedTargets -join ', ') + ' | last attempted: ' + $target)
         # retain old baseline for a held bundle
         $heldSkillRecords += @($oldFiles.Values | Where-Object { $_.relative -like ($folder.Name + '\*') })
         Write-Warning ("Held skill bundle " + $folder.Name + ': ' + $_.Exception.Message)
@@ -1857,6 +1917,7 @@ $runtimeSummary = $runtimeLines -join ' | '
 
 $manifest = [ordered]@{
     schema = 3
+    coreRevision = $coreRevision
     updated = (Get-Date).ToString('o')
     source = $shared
     # Identifies the installation that wrote this manifest. Read back on the next run: a
@@ -1892,6 +1953,8 @@ $log = @("# AI shared sync log", "", (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), "
     "Blocked Codex agents: $($blockedAgents.Count)",
     "Native memory policy: claude=$($memoryPolicy.claude), codex=$($memoryPolicy.codex), retired=$(@($memoryPolicy.retired).Count)",
     "Mirror: $gitStatus",
+    "Core revision: $coreRevision",
+    "SharedOnly: $([bool]$SharedOnly)",
     ("Vault location: $VaultRoot (" + $(if ($syncService) { $syncService } else { 'no sync service recognised' }) + ")"),
     "Lifecycle: $lifecycleSummary",
     "Promoted: $($promoted.Count) memory(ies) with a human-vault destination",
@@ -1952,6 +2015,8 @@ if ($cloudConflictCopies.Count) {
     $log += ($cloudConflictCopies | ForEach-Object { '- ' + $_ })
 }
 if ($invalidSkillFolders.Count) { $log += ''; $log += '## Invalid skill folders'; $log += ($invalidSkillFolders | ForEach-Object { '- ' + $_ }) }
+$peerRevisions = @(Get-PeerRevisionReport)
+if ($peerRevisions.Count) { $log += ''; $log += '## Peer revisions (last observed; not live)'; $log += $peerRevisions }
 if ($heldSkills.Count) { $log += ''; $log += '## Held skill bundles'; $log += $heldSkills }
 if ($blockedAgents.Count) { $log += ''; $log += '## Blocked Codex agents'; $log += $blockedAgents }
 Write-Utf8 $logPath ($log -join "`r`n")
@@ -1966,6 +2031,7 @@ Write-Utf8 $logPath ($log -join "`r`n")
 $hookCommand = 'powershell -NoProfile -ExecutionPolicy Bypass -File "' + $localRunner + '"'
 if ($Mode -eq 'Initialize') {
     Install-LocalRunner
+    if (-not $NoHooks) {
     Add-HookCommand (Join-Path $ClaudeHome 'settings.json') $hookCommand 'SessionStart'
     Add-HookCommand (Join-Path $ClaudeHome 'settings.json') $hookCommand 'Stop'
     if ($hasCodex) {
@@ -1976,6 +2042,7 @@ if ($Mode -eq 'Initialize') {
     # and asking Codex for its hook list takes seconds. It goes into the log as well, so
     # the last word of an install is on disk and not only in a closed console window.
     $installCheck = @(Get-InstallCheck $hookCommand)
+    } else { $installCheck = @('Hooks left unchanged','NoHooks requested; existing hooks, if any, remain active.') }
     $log += ''
     $log += ('## ' + $installCheck[0])
     $log += @($installCheck | Select-Object -Skip 1)
