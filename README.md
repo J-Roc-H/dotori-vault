@@ -1,11 +1,11 @@
 # DOTORI Vault
 
-**One Markdown-based AI workspace for Claude Code and Codex on Windows — on one PC or across several, without requiring a Git remote.**
+**One Markdown workspace for AI tools on Windows. Keep your Git workflow; let DOTORI publish the shared instructions, skills, and supported agent definitions to each runtime.**
 
-DOTORI gives Claude Code and Codex one source for skills and agent definitions, and
-publishes them to the formats each runtime expects. It also keeps the shared vault
-plain Markdown, keeps its local Git metadata *outside* the cloud-synced folder, and
-stops on a real memory conflict instead of silently picking a winner.
+Edit one source instead of maintaining separate copies of the same AI assets.
+DOTORI publishes them to Claude Code and Codex in the formats each runtime expects,
+checks complete skill bundles before publication, and can reconcile explicitly shared
+native memory without silently picking a winner. Use it on one PC or across several.
 
 No API. No database. No service. No daemon. No `.git` directory inside the synced vault.
 
@@ -17,37 +17,33 @@ No API. No database. No service. No daemon. No `.git` directory inside the synce
 > **Windows and PowerShell 5.1 are required for the shipped implementation.**
 > The vault format is documented separately, so another implementation can share it.
 
-## Is DOTORI the right tool?
+## Git and DOTORI solve different problems
 
-Choose the path that describes your setup:
+**Git records changes. DOTORI applies your AI workspace.** They complement each other.
 
-- **One Windows PC, two AI tools:** use an ordinary local vault to publish shared skills
-  and agent definitions to Claude Code and Codex. No cloud account or second PC is
-  needed. [Try it with disposable files](docs/single-machine.md).
-- **Several Windows PCs:** use a folder you already have permission to synchronize.
-  DOTORI publishes the shared assets on each PC and stops on real memory conflicts.
-  A Git remote is not required. [Try the two-machine demo](docs/quickstart.md).
-
-Both paths use Windows PowerShell 5.1 and explicit opt-in sources for personal rules.
-Neither is a session-transfer tool or a general-purpose synchronization service.
-
-Choose [skillshare](https://github.com/runkids/skillshare) instead when you need broad
-cross-platform runtime support, team distribution through Git repositories, MCP/plugin
-management, a desktop interface, or its built-in skill audit. It supports far more agent
-tools than DOTORI does and is the better general-purpose choice.
-
-| Question | DOTORI | skillshare |
+| Need | Git | DOTORI |
 |---|---|---|
-| Primary transport between machines | A folder you already sync | Git-managed source and pull/clone workflow |
-| Shipped platform | Windows PowerShell 5.1 | Windows, macOS, Linux |
-| Runtime coverage | Claude Code, Codex, selected Antigravity paths | Broad multi-tool coverage |
-| Shared source | Plain Markdown vault | Managed configuration/source directory |
-| Memory position | Conservative native-store reconciliation; real conflicts stop | Its README focuses on skills/resources rather than a DOTORI-style native-memory sync claim |
-| Best fit | A Windows personal setup with Claude Code/Codex, local or approved synced folder | Most multi-tool, team, or Git-based setups |
+| Know what changed; review or restore a version | Commits, diffs, branches and history | Can record vault history using a local Git mirror |
+| Use the same skill and instructions in Claude Code and Codex | Track the source files | Publish each runtime's appropriate files from one source |
+| Avoid deploying a partly received skill | Track the committed files | Verify the required file list and SHA-256 hashes before publication |
+| Reconcile opted-in AI memory | Track text changes and support manual merging | Compare local, shared and previous states; preserve real conflicts for review |
 
-This is a difference in constraints, not a security workaround. If one machine belongs to
-an employer, both the synced folder and every file placed in it must comply with that
-organization's policy. DOTORI does not inspect, filter, or authorize content for you.
+Git can do the same jobs with suitable scripts and conventions. If your Git-based
+setup already publishes the right files and manages your memory safely, keep it.
+DOTORI is a ready-made personal workspace layer, not a replacement for Git,
+skillshare, or your existing review and CI workflow.
+
+### When it is useful
+
+- **One Windows PC:** share skills and common instructions across AI tools, even
+  with no cloud account or Git remote. [Try it](docs/single-machine.md).
+- **Several Windows PCs:** use a folder you already have permission to synchronize;
+  each PC publishes the shared assets locally. [Try it](docs/quickstart.md).
+
+For broader multi-tool or team-oriented distribution, see
+[skillshare](https://github.com/runkids/skillshare) and [alternative approaches](docs/candidates.md).
+An approved synced folder does not authorize sharing every file in it. Review source
+content and obey your organization's policy.
 
 ## What it shares, and what it does not
 
@@ -178,6 +174,24 @@ The full disposable walkthrough, including the expected output and a conflict ex
 
 Read [docs/sync.md](docs/sync.md) for the comparison rules and
 [docs/spec.md](docs/spec.md) for the on-disk contract.
+
+## Version and verification
+
+- **Project version:** Git commits and pull requests are the source of truth for the
+  DOTORI code. [Windows CI](https://github.com/J-Roc-H/dotori-vault/actions) runs
+  PowerShell regression tests, static analysis and documentation-link checks.
+- **Vault history:** when Git is installed, DOTORI can record local commits without
+  placing `.git` in the synced vault. Inspect the actual history with
+  `tool\brain-git.ps1` (pass the same VaultRoot and MirrorRoot as the sync script).
+  A successful sync alone is not proof that a Git commit succeeded.
+- **Published files:** the per-machine manifest, sync log and skill inventory hashes
+  verify what was applied locally. That does not prove another PC received it or
+  that a running AI session has loaded it.
+
+For an upgrade, review the same Git revision (or its downloaded ZIP) on every PC,
+then follow [the upgrade order](docs/hardening.md#5-upgrade-order). Older versions do
+not enforce the new seals or memory policy. Physical cross-PC replication is checked
+by comparing the receiving PC's files and logs, not inferred from CI passing.
 
 ## Important limits and safety
 
