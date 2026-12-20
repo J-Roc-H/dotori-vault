@@ -66,12 +66,12 @@ organization's policy. DOTORI does not inspect, filter, or authorize content for
 
 | Asset | Current behavior |
 |---|---|
-| Skills | One shared Markdown source publishes to Claude Code, Codex, and Antigravity's verified workspace skill path. |
-| Agent definitions | Claude Markdown definitions are the source; DOTORI converts them to Codex TOML. Antigravity has no verified agent-definition convention, so DOTORI deliberately does not invent one. |
+| Skills | One sealed Markdown source publishes to Claude Code, Codex, and Antigravity's verified workspace skill path. Incomplete bundles are held. |
+| Agent definitions | Claude Markdown definitions are the source; DOTORI converts only portable, unrestricted definitions to Codex TOML. Unsupported fields block conversion. Antigravity has no verified agent-definition convention, so DOTORI deliberately does not invent one. |
 | Rules | Opt-in sources can publish to Claude `CLAUDE.md`, Codex `AGENTS.md` and an Antigravity global plugin (`~/.gemini/config/plugins/dotori/`); existing local rules are otherwise left alone. |
 | Working with you | `user-rules.md` holds how agents should work with you. A rules source that carries a `{{USER_RULES}}` line receives its full text at every sync, so a correction given to one model reaches the others and survives an account change. Seeded once, never overwritten. |
-| Claude memory | The selected primary Claude memory store is reconciled between machines with a three-way comparison. |
-| Codex memory | The native Markdown tree is preserved in a machine-scoped archive. DOTORI does **not** claim it becomes portable cross-runtime context. |
+| Claude memory | Opt-in native memory: the selected primary Claude store can be reconciled between machines with a three-way comparison. |
+| Codex memory | When explicitly enabled, the native Markdown tree is preserved in a machine-scoped archive. DOTORI does **not** claim it becomes portable cross-runtime context. |
 | Memory library | Browse topics in the AI vault, follow a note to its source, or search registered reading notes on demand with `-Mode Recall`. |
 
 DOTORI does **not** sync conversation transcripts, resume an unfinished session, decide which
@@ -121,7 +121,7 @@ exact session hook command it would add.
 - `tool\scripts\sync-ai-shared.ps1` → `<vault>\scripts\sync-ai-shared.ps1`
 - `vault_ai\skills\wrapup\` → `<vault>\skills\wrapup\`
 
-The root shim must remain at that path: installed session hooks call it.
+The root shim is the manual entry point. On Initialize, hooks are configured to call a hash-pinned local runner under MirrorRoot, outside the vault. Use a genuinely local, non-synced MirrorRoot.
 
 **3. Initialize deliberately.**
 
@@ -132,7 +132,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<vault>\sync-ai-shared.ps1"
 
 `Initialize` seeds the vault and adds session hooks only to settings files that already
 exist. It warns when the vault path does not resemble a known sync folder; that detection is
-a hint, not proof. `Sync` is the default hook mode and does not reinstall hooks every run.
+a hint, not proof. `Sync` is the runner mode and does not reinstall hooks every run.
+Fresh vaults default to native memory disabled; existing schema-2 vaults retain the previous behavior until a policy is set. See [hardening and migration](docs/hardening.md).
 
 **4. Do what the install check asks.** The last thing `Initialize` prints is an
 *Install check*, also written to the end of `<vault>\sync\sync-log-<machine>.md`:
@@ -154,7 +155,7 @@ install on trust:
 - **Codex requires hook approval.** Inspect the exact DOTORI command and every other
   pending hook before approving. Do not approve all hooks just to complete installation.
   Leave the hook unapproved and run Sync manually if approval scope is unclear.
-  Approval of a command is not proof that the referenced script is immutable.
+  Approval of a command is not proof that the referenced script is immutable. The launcher checks the local core hash before running it; this is not code signing.
 - **Antigravity loads global rules from a plugin**, not from a `GEMINI.md` in your user
   folder. A `GEMINI.md` left there by an older version is reported, never deleted.
 
@@ -185,14 +186,10 @@ Read [docs/sync.md](docs/sync.md) for the comparison rules and
 - The script reads runtime-internal memory locations whose layouts can change without
   notice. Check `Memory source:` in the generated log.
 - The installation writes session hooks into existing runtime settings files. Use
-  `-Mode Report` first and read the target paths. The hooks execute scripts in the vault:
-  restrict who can modify those scripts and review changes before running them. Manual
-  Sync is available; this is not a sandbox or integrity/signature verifier.
-- Agent conversion publishes a TOML representation, including a parsed `tools` list.
-  This does not establish equivalent runtime permission enforcement. Verify real runtime
-  capabilities and independently configure least privilege; do not use conversion as an access control.
+  `-Mode Report` first and read the target paths. Hooks now execute a local pinned copy, not the shared script. Review the release and run Initialize on each PC to update that local copy. Manual Sync is available. A hash is an accidental-change check, not protection from an adversary who can modify the local launcher.
+- Agent conversion accepts only a narrow portable definition. Claude tool permissions and other unsupported fields block Codex publication; no fictional TOML tool allowlist is emitted. Configure native runtime permissions independently.
 - Native memory can be copied and restored, not content-filtered. Initialization can
-  seed existing Claude skills and agents. Inspect the source and archive scope before
+  seed existing Claude skills and agents; unsealed skills are not published. Inspect the source and archive scope before
   putting a vault on a shared or employer-approved transport. Do not use real sensitive
   data for a rehearsal. Simply deleting one memory copy is not a revocation procedure.
 - Keep credentials, runtime settings, plugin caches, session logs, and employer-specific
@@ -225,6 +222,7 @@ sync log. A redacted summary and the relevant warning or error lines are enough 
 |---|---|
 | [docs/single-machine.md](docs/single-machine.md) | One PC, two AI runtimes, and existing rules migration |
 | [docs/quickstart.md](docs/quickstart.md) | Two disposable machines and manual conflict recovery |
+| [docs/hardening.md](docs/hardening.md) | Seal skills, opt into native memory, migrate local hooks |
 | [docs/upgrading.md](docs/upgrading.md) | To update an existing installation |
 | [docs/spec.md](docs/spec.md) | The portable on-disk contract |
 | [docs/multi-machine.md](docs/multi-machine.md) | Machine identity, runtime coverage, and sync-folder behavior |

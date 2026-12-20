@@ -133,23 +133,24 @@ Describe 'Agent conversion keeps what the definition declares' {
     It 'reads a plain scalar description' {
         # The repository's own example agent is this shape and converted to
         # description = "" without a warning.
-        $raw = "---`nname: r`ndescription: Reviews a draft before it ships.`ntools: Read, Glob`n---`nBody."
+        $raw = "---`nname: r`ndescription: Reviews a draft before it ships.`n---`nBody."
         Convert-ClaudeAgentToToml $raw 'r' |
             Should -Match 'description = "Reviews a draft before it ships\."'
     }
     It 'reads a folded description' {
-        $raw = "---`nname: r`ndescription: >`n  Diagnoses crashes`n  from logs.`ntools: Read`n---`nBody."
+        $raw = "---`nname: r`ndescription: >`n  Diagnoses crashes`n  from logs.`n---`nBody."
         Convert-ClaudeAgentToToml $raw 'r' | Should -Match 'description = "Diagnoses crashes from logs\."'
     }
-    It 'carries the tools restriction across' {
+    It 'blocks a tool restriction instead of silently weakening it' {
         # Dropped entirely before, so a read-only agent arrived unrestricted.
         $raw = "---`nname: r`ndescription: x`ntools: Read, Glob, Grep`n---`nBody."
-        Convert-ClaudeAgentToToml $raw 'r' | Should -Match 'tools = \["Read", "Glob", "Grep"\]'
+        { Convert-ClaudeAgentToToml $raw 'r' } | Should -Throw
     }
-    It 'converts the example agent shipped in this repository' {
+    It 'checks portability of the example agent shipped in this repository' {
         $sample = Join-Path $script:ProjectRoot 'docs\examples\sample-workspace\vault_ai\agents\example-reviewer.md'
-        $toml = Convert-ClaudeAgentToToml ([IO.File]::ReadAllText($sample)) 'example-reviewer'
-        $toml | Should -Not -Match 'description = ""'
+        $raw = [IO.File]::ReadAllText($sample)
+        if ($raw -match '(?m)^tools:') { { Convert-ClaudeAgentToToml $raw 'example-reviewer' } | Should -Throw }
+        else { Convert-ClaudeAgentToToml $raw 'example-reviewer' | Should -Not -Match 'description = ""' }
     }
 }
 
@@ -157,7 +158,7 @@ Describe 'Session hooks are installed deliberately' {
     It 'only writes hooks in Initialize mode' {
         # The Stop hook fires after every turn, so an ungated installer rewrote the
         # runtime settings file continuously.
-        $script:RealText | Should -Match "(?s)if \(\`$Mode -eq 'Initialize'\) \{\s*\r?\n\s*Add-HookCommand"
+        $script:RealText | Should -Match "(?s)if \(\`$Mode -eq 'Initialize'\) \{\s*\r?\n\s*Install-LocalRunner\s*\r?\n\s*Add-HookCommand"
     }
     It 'leaves the settings file untouched when the hook is already correct' {
         $script:RealText | Should -Match 'if \(\$current -eq \$rendered\) \{ return \}'

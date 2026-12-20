@@ -166,6 +166,9 @@ something across feels like the decision it is.
 
 ### If you rename anyway, read this first
 
+With schema 3, Initialize is still required to update the local runner's vault path.
+The direct vault hook advice below refers to legacy installations.
+
 **Renaming your vault folder breaks every session hook that points into it.** That is not
 a recoverable-by-syncing situation: the hook is what runs the sync, so a machine with a
 broken hook cannot receive the fix. It has to be repaired on that machine, by hand.
@@ -225,18 +228,17 @@ your current state; `.\tool\brain-git.ps1 log --oneline` will show it. If you wa
 braces, copy `sync\` and `memory\` somewhere outside the vault first.
 
 **3. Replace the two scripts in the vault** with the ones from this repository — the shim at
-the vault root, the implementation in `scripts\`. Keep the shim's path exactly as it is:
-every machine has that path baked into its session hook, and a machine whose hook is broken
-can never run the sync that would deliver the fix.
+the vault root, the implementation in `scripts\`. Keep the shim's path exactly as it is for manual commands.
+Legacy hooks use that path; schema 3 uses a local runner refreshed by Initialize.
 
 **4. Copy `vault_ai\skills\wrapup\` into your vault's `skills\`** if you want the shipped finishing
 routine. Skip it if you already have your own — it is generic on purpose and yours will be
 better for your work.
 
-**5. Run a sync.**
+**5. Review the schema 3 migration section below, then initialize each machine.**
 
 ```powershell
-.\tool\sync-ai-shared.ps1 -Mode Sync -VaultRoot "<your vault>" -MirrorRoot "<your mirror root>"
+.\tool\sync-ai-shared.ps1 -Mode Initialize -VaultRoot "<your vault>" -MirrorRoot "<your mirror root>"
 ```
 
 **6. Read the log.** `sync\sync-log-<COMPUTER>.md`. Expect:
@@ -277,3 +279,8 @@ Put the previous scripts back and run a sync. Nothing was deleted: the old-key f
 still there, the new-key files become the stale ones, and memory is untouched either way.
 The git mirror has every state in between if you want a specific one —
 `.\tool\brain-git.ps1 log --oneline` then `checkout`.
+
+
+## Schema 3 migration
+
+Before enabling the new hooks or relying on policy, read [hardening](hardening.md). Review and explicitly seal each skill on the author PC, migrate all machines using Initialize, and verify the local runner path. Do not edit the global execution policy.

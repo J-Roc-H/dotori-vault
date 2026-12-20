@@ -1,8 +1,7 @@
 # Compatibility shim. The implementation moved to scripts\sync-ai-shared.ps1.
 #
-# This file must stay at the vault root. Both machines install a SessionStart hook
-# pointing at THIS path, and a machine whose hook is broken never runs the sync that
-# would deliver the fix - so removing this file would strand the other computer.
+# Keep this path for manual commands and legacy installations. New hooks use the
+# machine-local runner; each machine must explicitly Initialize to update it.
 #
 # Default mode is Sync, not Initialize: Initialize reseeds files and should only ever
 # be run deliberately.
@@ -12,7 +11,7 @@
 # would silently bind to the wrong slot (-KeepBackups landing in -VaultRoot).
 [CmdletBinding()]
 param(
-    [ValidateSet('Initialize', 'Sync', 'Report', 'Recall')][string]$Mode = 'Sync',
+    [ValidateSet('Initialize', 'Sync', 'Report', 'Recall', 'SealSkill')][string]$Mode = 'Sync',
     [string]$VaultRoot,
     [string]$ClaudeRoot,
     [string]$ClaudeHome,
@@ -28,6 +27,7 @@ param(
     [int]$StaleHandoffDays,
     [int]$KeepBackups,
     [string]$MemoryProject,
+    [string]$SkillName,
     [string]$Query,
     [ValidateRange(1, 100)][int]$Limit
 )

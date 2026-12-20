@@ -85,6 +85,7 @@ $body
         $root = Join-Path ([IO.Path]::GetTempPath()) ('dotori-conf-' + [Guid]::NewGuid().ToString('N'))
         $vault = Join-Path $root 'vault'
         New-Item -ItemType Directory -Path $vault -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $vault 'memory-policy.json'), '{"claude":true,"codex":true,"retired":[]}')
         $a = New-Machine $root 'machine-a'
         $b = New-Machine $root 'machine-b'
         return [pscustomobject]@{ Root = $root; Vault = $vault; A = $a; B = $b }
@@ -547,7 +548,6 @@ Describe 'Publication reaches every installed runtime' {
 ---
 name: example-reviewer
 description: Reviews a draft against the project standards before it ships.
-tools: Read, Glob, Grep
 ---
 
 You verify. You do not implement.
@@ -561,7 +561,7 @@ You verify. You do not implement.
         $toml | Should -Exist
         $text = [IO.File]::ReadAllText($toml)
         $text | Should -Match 'description = "Reviews a draft against the project standards before it ships\."'
-        $text | Should -Match 'tools = \["Read", "Glob", "Grep"\]'
+        $text | Should -Not -Match 'tools ='
     }
 
     It 'seeds user-rules.md once and never overwrites the maintained copy' {
@@ -627,7 +627,7 @@ Describe 'Report mode writes nothing' {
         # The report's job is to name these things, not to lay them out on one line.
         $flat = ($out -replace '\s+', ' ')
         $flat | Should -Match 'settings\.json'
-        $flat | Should -Match '-Mode Sync'
+        $flat | Should -Match 'dotori-local-runner\.ps1'
         $flat | Should -Match ([regex]::Escape($w.A.Key))
     }
 
