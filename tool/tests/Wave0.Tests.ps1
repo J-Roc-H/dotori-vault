@@ -158,7 +158,7 @@ Describe 'Session hooks are installed deliberately' {
     It 'only writes hooks in Initialize mode' {
         # The Stop hook fires after every turn, so an ungated installer rewrote the
         # runtime settings file continuously.
-        $script:RealText | Should -Match "(?s)if \(\`$Mode -eq 'Initialize'\) \{\s*\r?\n\s*Install-LocalRunner\s*\r?\n\s*Add-HookCommand"
+        $script:RealText | Should -Match "(?s)if \(\`$Mode -eq 'Initialize'\) \{\s*\r?\n\s*Install-LocalRunner\s*\r?\n\s*if \(-not \`$NoHooks\) \{\s*\r?\n\s*Add-HookCommand"
     }
     It 'leaves the settings file untouched when the hook is already correct' {
         $script:RealText | Should -Match 'if \(\$current -eq \$rendered\) \{ return \}'

@@ -17,8 +17,8 @@ Describe 'Review and failure reporting' {
         $x=New-ReviewFixture; $cfg=$x.cfg
         try {
             $report = & $script:Impl -Mode Report @cfg 6>&1 | Out-String
-            $report | Should -Match 'IMPORT agent:.*private.md'
-            $report | Should -Match 'IMPORT skill:.*SKILL.md'
+            $report | Should -Match '(?s)IMPORT agent:.*?private\.md'
+            $report | Should -Match '(?s)IMPORT skill:.*?SKILL\.md'
             $report | Should -Match 'Codex blocked: private.md'
             $cfg.MirrorRoot | Should -Not -Exist
             $a=(Get-FileHash "$($cfg.ClaudeHome)\settings.json").Hash
