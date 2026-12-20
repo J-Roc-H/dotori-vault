@@ -2036,16 +2036,15 @@ if ($Mode -eq 'Initialize') {
     Write-Host ''
     Write-Host 'Installed. What you have now' -ForegroundColor Cyan
     if ($runtimeNames.Count -gt 1) {
-        Write-Host ("  On this machine   {0} now read the same skills and agent" -f ($runtimeNames -join ', '))
-        Write-Host '                    definitions from the vault. Check held bundles and blocked agents.'
-        Write-Host '                    others have it the next time you open them.'
+        Write-Host ("  On this machine   {0} receive eligible assets from the vault." -f ($runtimeNames -join ', '))
+        Write-Host '                    Check held bundles and blocked agents in the log.'
     } else {
         Write-Host ("  On this machine   Only {0} was found, so there is nothing to share with" -f ($runtimeNames -join ', '))
         Write-Host '                    yet. Install another runtime and run Initialize again.'
     }
     if ($syncService) {
         Write-Host ("  Between machines  Your vault is in {0}. A second computer pointed at" -f $syncService)
-        Write-Host '                    the same folder gets all of it - run Initialize there too.'
+        Write-Host '                    the same folder can receive eligible assets once replication settles.'
     } else {
         # Say it again here rather than pointing upward. Initialize prints about forty
         # lines and a default console window holds thirty, so "see the warning above"

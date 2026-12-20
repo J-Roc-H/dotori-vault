@@ -1,8 +1,7 @@
 # Compatibility shim. The implementation moved to scripts\sync-ai-shared.ps1.
 #
-# This file must stay at the vault root. Both machines install a SessionStart hook
-# pointing at THIS path, and a machine whose hook is broken never runs the sync that
-# would deliver the fix - so removing this file would strand the other computer.
+# Keep this path for manual commands and legacy installations. New hooks use the
+# machine-local runner; each machine must explicitly Initialize to update it.
 #
 # Default mode is Sync, not Initialize: Initialize reseeds files and should only ever
 # be run deliberately.
