@@ -1,7 +1,6 @@
 # DOTORI Vault
 
-**A Windows workspace that keeps one Markdown-based AI setup across your machines
-without requiring a Git remote.**
+**One Markdown-based AI workspace for Claude Code and Codex on Windows — on one PC or across several, without requiring a Git remote.**
 
 DOTORI gives Claude Code and Codex one source for skills and agent definitions, and
 publishes them to the formats each runtime expects. It also keeps the shared vault
@@ -10,7 +9,8 @@ stops on a real memory conflict instead of silently picking a winner.
 
 No API. No database. No service. No daemon. No `.git` directory inside the synced vault.
 
-[Try the safe 10-minute demo](docs/quickstart.md) ·
+[Try on one PC](docs/single-machine.md) ·
+[Try two simulated PCs](docs/quickstart.md) ·
 [Read the installation steps](#install-on-your-own-machine) ·
 [Report a try or install](https://github.com/J-Roc-H/dotori-vault/issues/new?template=try-dotori.yml)
 
@@ -19,18 +19,17 @@ No API. No database. No service. No daemon. No `.git` directory inside the synce
 
 ## Is DOTORI the right tool?
 
-Choose DOTORI when all of these describe your setup:
+Choose the path that describes your setup:
 
-- You use **Windows** and at least one of Claude Code or Codex.
-- You want one Markdown source for shared skills and agent definitions on more than one
-  runtime or machine.
-- Your machines already have an **allowed, synced folder** (for example OneDrive,
-  Dropbox, iCloud Drive, Google Drive, Syncthing, or another service that exposes a
-  folder on both devices).
-- You cannot, do not want to, or are not permitted to make a Git remote the path between
-  those machines.
-- You prefer conflicts to stop for a human decision over automatic merging or
-  last-writer-wins.
+- **One Windows PC, two AI tools:** use an ordinary local vault to publish shared skills
+  and agent definitions to Claude Code and Codex. No cloud account or second PC is
+  needed. [Try it with disposable files](docs/single-machine.md).
+- **Several Windows PCs:** use a folder you already have permission to synchronize.
+  DOTORI publishes the shared assets on each PC and stops on real memory conflicts.
+  A Git remote is not required. [Try the two-machine demo](docs/quickstart.md).
+
+Both paths use Windows PowerShell 5.1 and explicit opt-in sources for personal rules.
+Neither is a session-transfer tool or a general-purpose synchronization service.
 
 Choose [skillshare](https://github.com/runkids/skillshare) instead when you need broad
 cross-platform runtime support, team distribution through Git repositories, MCP/plugin
@@ -44,7 +43,7 @@ tools than DOTORI does and is the better general-purpose choice.
 | Runtime coverage | Claude Code, Codex, selected Antigravity paths | Broad multi-tool coverage |
 | Shared source | Plain Markdown vault | Managed configuration/source directory |
 | Memory position | Conservative native-store reconciliation; real conflicts stop | Its README focuses on skills/resources rather than a DOTORI-style native-memory sync claim |
-| Best fit | A Windows personal setup with an approved synced folder and no required Git remote | Most multi-tool, team, or Git-based setups |
+| Best fit | A Windows personal setup with Claude Code/Codex, local or approved synced folder | Most multi-tool, team, or Git-based setups |
 
 This is a difference in constraints, not a security workaround. If one machine belongs to
 an employer, both the synced folder and every file placed in it must comply with that
@@ -85,20 +84,25 @@ For the exact store boundaries, see [docs/memory.md](docs/memory.md) and
 
 ## See it safely before installing
 
-The [quickstart](docs/quickstart.md) builds disposable runtime folders under your temporary
+Start with the [single-PC demo](docs/single-machine.md) for one skill and one common rule.
+The [two-machine quickstart](docs/quickstart.md) builds disposable runtime folders under your temporary
 directory. It demonstrates, in roughly ten minutes:
 
 1. `-Mode Report` resolving paths without writing anything.
 2. A Markdown Claude agent becoming a Codex TOML agent.
 3. A second machine receiving the shared state.
-4. A deliberate memory conflict stopping without either version being overwritten.
+4. A deliberate memory conflict preserving the two versions, then a manual resolution and resync.
 
 Nothing in that walkthrough touches a real vault, runtime settings file, or runtime
 directory. Every path is redirected explicitly.
 
 ## Install on your own machine
 
-Install Claude Code, Codex, or both first. DOTORI will not fabricate their settings files,
+Install Claude Code, Codex, or both first. Download this repository using GitHub's
+**Code → Download ZIP**, or clone it if Git is available. Extract it to a local folder.
+For one PC, an ordinary local vault such as `$env:USERPROFILE\dotori-vault` is sufficient.
+Review the [existing rules migration guide](docs/single-machine.md#bringing-your-own-rules)
+before adding shared rule sources. DOTORI will not fabricate their settings files,
 because creating a configuration a runtime has never written is unsafe.
 
 **1. Inspect the exact targets first.** This mode is read-only.
@@ -137,7 +141,7 @@ a hint, not proof. `Sync` is the default hook mode and does not reinstall hooks 
 Install check
   [OK] Claude: session hook installed in settings.json
   [OK] Codex: AGENTS.md contains the user-rules.md text
-  [TODO] Codex: 2 session hook(s) wait for approval and will not run until approved. Codex app > Settings > Hooks > User config > Trust all
+  [TODO] Codex: 2 session hook(s) wait for approval and will not run until approved. Review DOTORI's hook commands in Codex app > Settings > Hooks > User config
   [TODO] Antigravity: rules were just published - restart the app and check Customizations > Installed lists the dotori plugin
   2 to do, 0 to check.
 ~~~
@@ -147,8 +151,10 @@ The install is finished when it says `Nothing left to do.` — run `Initialize` 
 it; existing files are left alone. Two of these exist because a runtime will not take an
 install on trust:
 
-- **Codex runs a hook only after you approve it**, and skips an unapproved or changed one
-  without a word in the session. The check asks Codex for its hook list to tell you.
+- **Codex requires hook approval.** Inspect the exact DOTORI command and every other
+  pending hook before approving. Do not approve all hooks just to complete installation.
+  Leave the hook unapproved and run Sync manually if approval scope is unclear.
+  Approval of a command is not proof that the referenced script is immutable.
 - **Antigravity loads global rules from a plugin**, not from a `GEMINI.md` in your user
   folder. A `GEMINI.md` left there by an older version is reported, never deleted.
 
@@ -179,7 +185,16 @@ Read [docs/sync.md](docs/sync.md) for the comparison rules and
 - The script reads runtime-internal memory locations whose layouts can change without
   notice. Check `Memory source:` in the generated log.
 - The installation writes session hooks into existing runtime settings files. Use
-  `-Mode Report` first and read the target paths.
+  `-Mode Report` first and read the target paths. The hooks execute scripts in the vault:
+  restrict who can modify those scripts and review changes before running them. Manual
+  Sync is available; this is not a sandbox or integrity/signature verifier.
+- Agent conversion publishes a TOML representation, including a parsed `tools` list.
+  This does not establish equivalent runtime permission enforcement. Verify real runtime
+  capabilities and independently configure least privilege; do not use conversion as an access control.
+- Native memory can be copied and restored, not content-filtered. Initialization can
+  seed existing Claude skills and agents. Inspect the source and archive scope before
+  putting a vault on a shared or employer-approved transport. Do not use real sensitive
+  data for a rehearsal. Simply deleting one memory copy is not a revocation procedure.
 - Keep credentials, runtime settings, plugin caches, session logs, and employer-specific
   information out of the shared vault unless your policy explicitly permits them there.
 - A missing runtime is skipped with a warning; a real memory conflict requires a human
@@ -208,7 +223,8 @@ sync log. A redacted summary and the relevant warning or error lines are enough 
 
 | Document | Start here when you need… |
 |---|---|
-| [docs/quickstart.md](docs/quickstart.md) | A disposable, copy-pasteable demonstration |
+| [docs/single-machine.md](docs/single-machine.md) | One PC, two AI runtimes, and existing rules migration |
+| [docs/quickstart.md](docs/quickstart.md) | Two disposable machines and manual conflict recovery |
 | [docs/upgrading.md](docs/upgrading.md) | To update an existing installation |
 | [docs/spec.md](docs/spec.md) | The portable on-disk contract |
 | [docs/multi-machine.md](docs/multi-machine.md) | Machine identity, runtime coverage, and sync-folder behavior |
