@@ -1,21 +1,29 @@
-# Ten minutes, on a path you can delete
+# Two simulated PCs, on a path you can delete
 
 The point of this page is to let you watch DOTORI work **without touching your real setup**.
 Everything below happens inside one scratch folder. Delete it at the end and your machine is
 exactly as it was.
 
-You need Windows, PowerShell 5.1 (it ships with the OS), and one of the supported agent
-runtimes installed if you want to see publication actually land somewhere.
+You need Windows and PowerShell 5.1. Fake runtime directories are enough for this demo;
+it does not launch the agent runtimes. For just one PC, start with the [short demo](single-machine.md).
+
+Download and extract the repository with GitHub's **Code → Download ZIP**, or clone it
+with Git. Open PowerShell in the extracted repository (the folder containing `tool`).
+If local execution policy blocks scripts, the existing installer examples use a separate
+PowerShell process with `powershell -NoProfile -ExecutionPolicy Bypass` (process only;
+review the downloaded scripts first). Keep the same shell open through all steps. If you stop partway, start again in a new scratch
+folder rather than repeating Initialize on a partially edited demo.
 
 ---
 
 ## 1. Look before anything runs (1 minute)
 
 ```powershell
-cd <where you cloned this repo>
+$demo = Join-Path $env:TEMP ('dotori-demo-' + [guid]::NewGuid().ToString('N'))
+if (-not (Test-Path .\tool\sync-ai-shared.ps1)) { throw 'Open PowerShell in the extracted repository first.' }
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tool\sync-ai-shared.ps1 `
-  -Mode Report -VaultRoot "$env:TEMP\dotori-demo\vault" `
-  -MirrorRoot "$env:TEMP\dotori-demo\local"
+  -Mode Report -VaultRoot "$demo\vault" `
+  -MirrorRoot "$demo\local"
 ```
 
 This writes nothing. It tells you which runtimes it found, where things would go, and —
@@ -33,7 +41,6 @@ parameter, so nothing here is a special test mode — it is the ordinary install
 somewhere disposable.
 
 ```powershell
-$demo = "$env:TEMP\dotori-demo"
 $a    = "$demo\machine-a"
 mkdir "$a\claude\agents", "$a\claude\skills", "$a\claude\projects\demo\memory", `
       "$a\codex", "$a\antigravity", "$a\local", "$demo\vault" -Force | Out-Null
@@ -93,8 +100,8 @@ Get-Content "$a\codex\agents\demo-reviewer.toml"
 ```
 
 The agent you wrote as Markdown has been converted to the format the other runtime expects,
-description and tool restriction intact. That conversion is the thing DOTORI does that a
-file-sync tool cannot.
+with the description, instructions and parsed tools list in the generated file. This shows
+format conversion, not enforcement of equivalent permissions by Codex.
 
 ---
 
@@ -139,20 +146,49 @@ Get-Content "$demo\vault\sync\sync-log-DEMO-B.md"
 The log reports a conflict and lists the path. **Neither file was modified.** It will stay
 that way until you resolve it — no automatic merge, no last-writer-wins.
 
-Try the collision guard too, which is what stops two machines quietly sharing one identity:
+## 6. Resolve and verify (2 minutes)
+
+Stop editing both copies while deciding. For this synthetic file only, keep both versions
+in the scratch directory outside the vault, then explicitly compose the agreed text.
+Never overwrite a real memory without reviewing and backing up both copies.
 
 ```powershell
-.\tool\scripts\sync-ai-shared.ps1 -Mode Sync @commonB -MachineKey 'DEMO-A'
+$localB = "$b\claude\projects\demo\memory\demo-lesson.md"
+$shared = "$demo\vault\memory\claude-handoff\demo-lesson.md"
+Copy-Item $localB "$demo\before-resolution-B.md"
+Copy-Item $shared "$demo\before-resolution-shared.md"
+Get-Content "$demo\before-resolution-shared.md", "$demo\before-resolution-B.md"
+$merged = (Get-Content -LiteralPath $shared -Raw) + "`r`nEdited on B."
+[IO.File]::WriteAllText($localB, $merged, [Text.Encoding]::UTF8)
+Copy-Item $localB $shared -Force
+.\tool\scripts\sync-ai-shared.ps1 -Mode Sync @commonB
+.\tool\scripts\sync-ai-shared.ps1 -Mode Sync @common
+.\tool\scripts\sync-ai-shared.ps1 -Mode Sync @commonB
+Get-FileHash $localB, $shared, "$a\claude\projects\demo\memory\demo-lesson.md"
+Get-Content "$demo\vault\sync\sync-log-DEMO-B.md"
+```
+
+Expect identical hashes for the three memory files and no conflict for `demo-lesson.md`.
+If they differ, stop; keep the backup copies. No automatic merge is performed. In a real
+multi-PC vault, first pause further edits and ensure the transport has finished replicating
+before syncing the peers again. See [Sync](sync.md#resolving-a-real-conflict).
+
+Try the collision guard too, which prevents two machines from quietly sharing an identity:
+
+```powershell
+$collision = $commonB.Clone()
+$collision.MachineKey = 'DEMO-A'
+.\tool\scripts\sync-ai-shared.ps1 -Mode Sync @collision
 ```
 
 It stops with an error instead of adopting machine A's baseline.
 
 ---
 
-## 6. Delete it (10 seconds)
+## 7. Delete it (10 seconds)
 
 ```powershell
-Remove-Item "$env:TEMP\dotori-demo" -Recurse -Force
+Remove-Item -LiteralPath $demo -Recurse -Force
 ```
 
 Nothing outside that folder was touched. No hooks were installed, no settings file edited,
@@ -169,7 +205,7 @@ nothing left in your real vault or runtime folders.
 | Conflicts stop, they do not merge | The one case where guessing loses work |
 | Identity is checked, not assumed | Two machines cannot silently share one key |
 
-If you want this for real, go back to [the install steps](../README.md#install) — starting
+If you want this for real, go back to [the install steps](../README.md#install-on-your-own-machine) — starting
 with `-Mode Report`, same as here, but pointed at your actual folders.
 
 **It is worth doing this on a single machine even if you only have one.** Two agent

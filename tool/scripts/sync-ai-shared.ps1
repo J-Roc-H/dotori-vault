@@ -731,12 +731,12 @@ function Get-InstallCheck([string]$hookCommand) {
         } else {
             $trust = Get-CodexHookTrust
             if ($null -eq $trust) {
-                $lines += '[CHECK] Codex: could not read hook approval - in the Codex app, Settings > Hooks > User config should show no Trust all button'; $check++
+                $lines += '[CHECK] Codex: could not read hook approval - review DOTORI commands and pending approvals in Codex app > Settings > Hooks > User config; leave unapproved if scope is unclear'; $check++
             } else {
                 $ours = @($trust | Where-Object { $_.command -eq $hookCommand })
                 $waiting = @($ours | Where-Object { $_.status -ne 'trusted' -and $_.status -ne 'managed' }).Count
                 if (-not $ours.Count) { $lines += '[CHECK] Codex: the session hook is not in Codex''s hook list - run Initialize again'; $check++ }
-                elseif ($waiting) { $lines += ('[TODO] Codex: {0} session hook(s) wait for approval and will not run until approved. Codex app > Settings > Hooks > User config > Trust all' -f $waiting); $todo++ }
+                elseif ($waiting) { $lines += ('[TODO] Codex: {0} session hook(s) wait for approval and will not run until approved. Review each DOTORI command and other pending hooks in Codex app > Settings > Hooks > User config; do not approve all blindly' -f $waiting); $todo++ }
                 else { $lines += ('[OK] Codex: session hook approved ({0})' -f $ours.Count) }
             }
         }
