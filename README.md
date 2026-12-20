@@ -101,6 +101,17 @@ Review the [existing rules migration guide](docs/single-machine.md#bringing-your
 before adding shared rule sources. DOTORI will not fabricate their settings files,
 because creating a configuration a runtime has never written is unsafe.
 
+**Choose before installing:**
+
+- Default: `Initialize` imports eligible local agents/skills and configures session hooks in existing runtime settings.
+- Reviewed, manual adoption: add `-SharedOnly -NoHooks` to both Report and Initialize.
+  `-SharedOnly` skips new local agent/skill imports (the choice persists locally);
+  `-NoHooks` leaves hook settings unchanged. You can choose either flag independently.
+  Already shared assets can still be published; native memory has a separate policy
+  (off by default for fresh vaults, legacy behavior retained for existing schema-2 vaults).
+
+For existing installations, [switch to manual sync or undo installation](#switch-to-manual-sync-or-undo-installation).
+
 **1. Inspect the exact targets first.** This mode is read-only.
 
 ~~~powershell
@@ -131,6 +142,10 @@ exist. It warns when the vault path does not resemble a known sync folder; that 
 a hint, not proof. `Sync` is the runner mode and does not reinstall hooks every run.
 Fresh vaults default to native memory disabled; existing schema-2 vaults retain the previous behavior until a policy is set. See [hardening and migration](docs/hardening.md).
 
+For reviewed manual adoption, the same Initialize command ends with
+`-SharedOnly -NoHooks`; use the same flags in step 1. Run Sync manually.
+See [option details](docs/hardening.md#6-review-before-adopting).
+
 **4. Do what the install check asks.** The last thing `Initialize` prints is an
 *Install check*, also written to the end of `<vault>\sync\sync-log-<machine>.md`:
 
@@ -158,6 +173,41 @@ install on trust:
 The full disposable walkthrough, including the expected output and a conflict example, is
 [docs/quickstart.md](docs/quickstart.md). Existing users should read
 [docs/upgrading.md](docs/upgrading.md).
+
+## Switch to manual sync or undo installation
+
+**Before first Initialize:** save a separate copy of the vault and the runtime files
+and directories that DOTORI may change (settings, rules, agents, skills and plugin).
+Keep this outside the synced vault. DOTORI's rotating local backups are useful
+for recovery, but are not a complete pre-install snapshot.
+
+**Switch to manual sync:** on each PC, close active runtime sessions. Run Report
+without `-NoHooks` to identify the exact hook command and settings paths.
+Back up those JSON files, then remove only DOTORI's command entries from
+`hooks.SessionStart` and `hooks.Stop` in Claude's `settings.json` and Codex's
+`hooks.json`, where present. The current command points to
+`<MirrorRoot>\dotori-local-runner.ps1`; review any older/custom DOTORI commands
+separately. Remove a group only if it was DOTORI's and is now empty. Keep all
+other hooks and settings. Check that the JSON still parses and open a fresh
+session to verify the DOTORI hook no longer runs. Use manual Sync when needed:
+
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "<vault>\sync-ai-shared.ps1" `
+  -Mode Sync -VaultRoot "D:\my-synced-folder\dotori-vault"
+~~~
+
+Use the same explicit local `-MirrorRoot` if you chose one during installation.
+For any later Initialize, include `-NoHooks` to avoid reinstalling hooks.
+`-NoHooks` alone does **not** disable existing hooks.
+
+**Undo installation:** stop hooks and manual Sync on all participating PCs first.
+From your pre-install copies, restore only DOTORI's changes to runtime rules,
+agents, skills, plugins and settings; preserve later unrelated edits.
+Remove or archive the local runner/core only after no hooks reference them and
+you no longer need them. Keep the shared vault, Git history, native memory and
+backups unless you separately decide to remove them. Review any imported or
+published files before reversing their changes. There is no automatic
+uninstaller or guarantee of full restoration without the original copies.
 
 ## How synchronization stays recoverable
 
@@ -248,7 +298,3 @@ sync log. A redacted summary and the relevant warning or error lines are enough 
 ## License
 
 [MIT](LICENSE)
-
-For selective manual adoption, see [Review before adopting](docs/hardening.md#6-review-before-adopting):
-`Report` previews local import and agent compatibility; `Initialize -SharedOnly -NoHooks`
-skips automatic local asset import and leaves hook settings unchanged.

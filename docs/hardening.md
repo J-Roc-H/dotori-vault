@@ -114,7 +114,8 @@ publication of already shared content into local runtimes.
 
 Use `-NoHooks` with Report and Initialize to leave existing settings and hooks
 unchanged, then run Sync manually. It does not remove or deactivate previously
-installed hooks. Existing default behavior remains unchanged.
+installed hooks. Existing default behavior remains unchanged. See the README's
+[manual transition and rollback guide](../README.md#switch-to-manual-sync-or-undo-installation).
 
 The sync log separates Git history failure from asset synchronization; a
 failed Git command is not reported as a successful commit. Held skill entries
