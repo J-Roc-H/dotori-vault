@@ -100,8 +100,10 @@ and native memory into the vault. An approved folder is not approval of every fi
    the literal placeholder {{USER_RULES}} on its own line.
 5. Copy reviewed skills into skills/<skill-name>/SKILL.md with their supporting files.
    Seal every skill on the author PC using `-Mode SealSkill -VaultRoot <vault> -SkillName <skill-name>` before Sync.
-   A shared source with the same name can replace the published copy; compare names and
-   contents first. Do not assume native memory or agent permissions translate across runtimes.
+   An identical unsealed copy can be adopted; a differing unsealed or locally changed
+   copy is held for manual review. Valid sealed copies can be updated after verification.
+   See [sealed skills](hardening.md#2-sealed-skills). Do not assume native memory or agent
+   permissions translate across runtimes.
 6. Follow the install steps and compare the published files with your backups before
    approving any hook. If you do not want a shared rule source, leave that source absent;
    DOTORI leaves the corresponding local rule file alone.
