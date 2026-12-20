@@ -100,3 +100,27 @@ shared content and must only be accepted from approved authors.
    until every participating install has been upgraded.
 
 No enterprise DLP or cross-runtime policy equivalence is claimed.
+
+## 6. Review before adopting
+
+Run Report with the same arguments you intend to use for Initialize. It lists
+new local agent/skill imports and portable/blocked agent candidates without
+writing files. Use `-SharedOnly` on Report and Initialize to skip automatic local
+agent/skill imports; copy reviewed sources into the vault yourself and seal
+skills. This choice persists in the machine-local MirrorRoot across Sync runs.
+To restore automatic imports, explicitly Initialize with `-SharedOnly:$false`.
+It does not disable native memory transfer (see memory policy), or prevent
+publication of already shared content into local runtimes.
+
+Use `-NoHooks` with Report and Initialize to leave existing settings and hooks
+unchanged, then run Sync manually. It does not remove or deactivate previously
+installed hooks. Existing default behavior remains unchanged.
+
+The sync log separates Git history failure from asset synchronization; a
+failed Git command is not reported as a successful commit. Held skill entries
+name completed destinations (including already-current ones) and the last
+attempted destination; retry after correcting the cause. Manifest core revision
+is a normalized source hash; reports compare last-observed peer manifests,
+not live PC status, cloud delivery, or installed hook approval. An unknown or
+different peer revision is a prompt to inspect and update that PC, not access
+control. No global transaction or transport is added.

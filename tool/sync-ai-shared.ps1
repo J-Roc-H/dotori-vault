@@ -27,6 +27,8 @@ param(
     [int]$StaleHandoffDays,
     [int]$KeepBackups,
     [string]$MemoryProject,
+    [switch]$SharedOnly,
+    [switch]$NoHooks,
     [string]$SkillName,
     [string]$Query,
     [ValidateRange(1, 100)][int]$Limit

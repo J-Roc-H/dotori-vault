@@ -248,3 +248,7 @@ sync log. A redacted summary and the relevant warning or error lines are enough 
 ## License
 
 [MIT](LICENSE)
+
+For selective manual adoption, see [Review before adopting](docs/hardening.md#6-review-before-adopting):
+`Report` previews local import and agent compatibility; `Initialize -SharedOnly -NoHooks`
+skips automatic local asset import and leaves hook settings unchanged.
