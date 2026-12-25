@@ -155,6 +155,8 @@ def main():
         print("ok  " if rc == 0 else "FAIL", name)
         if rc:
             print(err)
+            if os.environ.get("GITHUB_ACTIONS"):  # readable on the run page without opening the log
+                print("::error title=" + name + "::" + err[-1500:].replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
     return 1 if any(r[1] for r in results) else 0
 
 

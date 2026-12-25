@@ -2,6 +2,7 @@
 
 Everything runs in a temporary folder. Run: python -X utf8 tool/tests/test_other_tools.py
 """
+import ctypes
 import json
 import os
 import shutil
@@ -13,6 +14,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+
+
+def short(path):
+    """The 8.3 spelling Windows itself uses for TEMP under longer account names."""
+    buffer = ctypes.create_unicode_buffer(1024)
+    ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, 1024)
+    return Path(buffer.value or path)
 
 
 class Tools(unittest.TestCase):
@@ -63,6 +71,21 @@ class Tools(unittest.TestCase):
         command = json.loads(self.text(".cursor/hooks.json"))["hooks"]["sessionStart"][0]["command"]
         p = subprocess.run(["powershell", "-NoProfile", "-Command", "'{}' | " + command], capture_output=True)
         self.assertIn("shared line", json.loads(p.stdout)["additional_context"])
+
+    def test_short_path_names_work(self):
+        (self.home / ".kimi-code").mkdir()
+        deep = self.home.parent / "a longer folder name"
+        deep.mkdir()
+        self.home, self.vault = (Path(shutil.move(p, deep / p.name)) for p in (self.home, self.vault))
+        if "~" not in str(short(deep)):
+            self.skipTest("8.3 names are off on this drive")
+        self.home, self.vault = short(deep) / "home", short(deep) / "vault"
+        (self.home / ".claude/skills/wrapup/SKILL.md").unlink(missing_ok=True)
+        shutil.rmtree(self.home / ".claude/skills", ignore_errors=True)
+        out = self.run_core()
+        self.assertNotIn("Held skill bundle", out)
+        self.assertTrue((self.home / ".claude/skills/wrapup/SKILL.md").exists())
+        self.assertTrue((self.home / ".kimi-code/skills/wrapup/SKILL.md").exists())
 
     def test_without_a_rules_source_nothing_is_written_as_rules(self):
         (self.vault / "source/common-AGENTS.md").unlink()
@@ -119,6 +142,8 @@ def main():
         print("ok  " if rc == 0 else "FAIL", name)
         if rc:
             print(err)
+            if os.environ.get("GITHUB_ACTIONS"):  # readable on the run page without opening the log
+                print("::error title=" + name + "::" + err[-1500:].replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
     return 1 if any(r[1] for r in results) else 0
 
 

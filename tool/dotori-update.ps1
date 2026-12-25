@@ -82,6 +82,9 @@ $script:work = Join-Path ([IO.Path]::GetTempPath()) ('dotori-update-' + [guid]::
 $exit = 0
 $state = [ordered]@{ schema = 1; commit = ''; rejected = ''; checked = ''; result = ''; message = ''; vault = ''; source = $Source; channel = $Channel; auto = $true; noHooks = $false }
 New-Item -ItemType Directory -Path $MirrorRoot, $script:work -Force | Out-Null
+# One spelling per folder: absolute, and never a short 8.3 name.
+$MirrorRoot = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($MirrorRoot))
+if ($VaultRoot) { $VaultRoot = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($VaultRoot)) }
 try {
     if (Test-Path -LiteralPath $statePath) {
         $old = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json

@@ -68,6 +68,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Windows may hand us a short 8.3 name (TEMP does, for longer account names) while folder
+# listings return the long one. Relative paths are cut by length below, so use one spelling.
+foreach ($name in @('VaultRoot', 'ClaudeRoot', 'ClaudeHome', 'CodexHome', 'AntigravityHome', 'MirrorRoot')) {
+    $value = [string](Get-Variable -Name $name -ValueOnly)
+    if ($value -match '~\d' -and [IO.Path]::IsPathRooted($value)) { Set-Variable -Name $name -Value ([IO.Path]::GetFullPath($value)) }
+}
 
 function Assert-LibraryPathLocal([string]$Path) {
     if ((Test-Path -LiteralPath $Path) -and (Get-Item -LiteralPath $Path -Force).LinkType) {
