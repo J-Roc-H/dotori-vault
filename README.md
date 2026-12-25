@@ -7,7 +7,8 @@ DOTORI publishes them to Claude Code and Codex in the formats each runtime expec
 checks complete skill bundles before publication, and can reconcile explicitly shared
 native memory without silently picking a winner. Use it on one PC or across several.
 
-No API. No database. No service. No daemon. No `.git` directory inside the synced vault.
+No API. No database. No resident process. No `.git` directory inside the synced vault.
+One command installs it; after that it keeps itself current.
 
 [Try on one PC](docs/single-machine.md) ·
 [Try two simulated PCs](docs/quickstart.md) ·
@@ -100,6 +101,30 @@ For one PC, an ordinary local vault such as `$env:USERPROFILE\dotori-vault` is s
 Review the [existing rules migration guide](docs/single-machine.md#bringing-your-own-rules)
 before adding shared rule sources. DOTORI will not fabricate their settings files,
 because creating a configuration a runtime has never written is unsafe.
+
+**One command, from the extracted folder:**
+
+~~~powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "<repo>\tool\dotori-update.ps1" `
+  -VaultRoot "D:\my-synced-folder\dotori-vault"
+~~~
+
+It installs the newest version that passed this project's tests, runs `Initialize`, and
+registers a scheduled task, `DOTORI-Update`, that checks for a newer one at logon and once
+a day. On every further PC, run the same command once with that PC's path to the vault.
+From then on session hooks publish your assets and the task updates DOTORI itself.
+
+An update is checked against its published hashes, installed into a throwaway vault first,
+and undone if it fails on yours; the version you had stays in use. Your settings, your
+rules and a `wrapup` skill you have edited are not replaced.
+
+**Decide whether you want that.** Automatic updates mean code published in this repository
+runs on your PC without you reading it first. The hashes catch damaged downloads, not a
+compromised repository. To review each version yourself, add `-NoAutoUpdate` and run the
+command again when you want to update. `-NoHooks` and `-SharedOnly`, described below, work
+here too and are remembered. To stop later: `Unregister-ScheduledTask DOTORI-Update`.
+
+The steps below are the same installation by hand, without automatic updates.
 
 **Choose before installing:**
 
@@ -238,7 +263,8 @@ Read [docs/sync.md](docs/sync.md) for the comparison rules and
   verify what was applied locally. That does not prove another PC received it or
   that a running AI session has loaded it.
 
-For an upgrade, review the same Git revision (or its downloaded ZIP) on every PC,
+Installations made with `tool\dotori-update.ps1` upgrade themselves. For an upgrade by
+hand, review the same Git revision (or its downloaded ZIP) on every PC,
 then follow [the upgrade order](docs/hardening.md#5-upgrade-order). Older versions do
 not enforce the new seals or memory policy. Physical cross-PC replication is checked
 by comparing the receiving PC's files and logs, not inferred from CI passing.
@@ -250,7 +276,7 @@ by comparing the receiving PC's files and logs, not inferred from CI passing.
 - The script reads runtime-internal memory locations whose layouts can change without
   notice. Check `Memory source:` in the generated log.
 - The installation writes session hooks into existing runtime settings files. Use
-  `-Mode Report` first and read the target paths. Hooks now execute a local pinned copy, not the shared script. Review the release and run Initialize on each PC to update that local copy. Manual Sync is available. A hash is an accidental-change check, not protection from an adversary who can modify the local launcher.
+  `-Mode Report` first and read the target paths. Hooks now execute a local pinned copy, not the shared script. The `DOTORI-Update` task replaces that copy with newer tested versions unless you installed with `-NoAutoUpdate` or by hand; then review the release and run Initialize on each PC. Manual Sync is available. A hash is an accidental-change check, not protection from an adversary who can modify the local launcher.
 - Agent conversion accepts only a narrow portable definition. Claude tool permissions and other unsupported fields block Codex publication; no fictional TOML tool allowlist is emitted. Configure native runtime permissions independently.
 - Native memory can be copied and restored, not content-filtered. Initialization can
   seed existing Claude skills and agents; unsealed skills are not published. Inspect the source and archive scope before

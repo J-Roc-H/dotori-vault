@@ -7,6 +7,11 @@ The README describes a first install. Until now nothing described a second one, 
 gap of the same kind as the others this project keeps finding: the documents covered the
 beginning and not the middle.
 
+**To stop doing this by hand,** run `tool\dotori-update.ps1 -VaultRoot "<your vault>"` once
+on each PC. It keeps the settings that PC was installed with and updates itself from then
+on. Read [what that trusts](hardening.md#7-automatic-updates) first. The rest of this page is
+for upgrades by hand.
+
 The changes below preserve existing memory files. New native-memory namespaces are
 additive; no lifecycle or promotion field is migrated automatically.
 

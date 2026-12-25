@@ -1,7 +1,9 @@
 # Safety without a service
 
-DOTORI still uses Windows PowerShell 5.1, Markdown, and ordinary folders. No new
-daemon, network transport, database, API key, or third-party parser.
+DOTORI still uses Windows PowerShell 5.1, Markdown, and ordinary folders. No resident
+process, database, API key, or third-party parser. The only network access is the
+optional `DOTORI-Update` task, which downloads new versions of DOTORI over https and
+sends nothing about your vault. See [section 7](#7-automatic-updates).
 
 ## 1. Portable agents
 
@@ -79,8 +81,8 @@ Initialize installs two local files under the non-synced MirrorRoot:
 dotori-local-runner.ps1 and dotori-local-core.ps1. The runner carries the
 resolved local target paths and expected SHA-256 of its core; the hook calls
 only the runner. Sync does not refresh these scripts, and the shared optional
-Python index script is no longer auto-executed by Sync. Review and explicitly
-Initialize from the verified release on each PC to update. Existing exact
+Python index script is no longer auto-executed by Sync. They are replaced by the
+`DOTORI-Update` task, or, without it, when you review a release and Initialize on each PC. Existing exact
 legacy hook commands are removed and unrelated hooks retained; review any
 custom legacy commands separately. Do not approve unrelated hooks.
 
@@ -125,3 +127,19 @@ is a normalized source hash; reports compare last-observed peer manifests,
 not live PC status, cloud delivery, or installed hook approval. An unknown or
 different peer revision is a prompt to inspect and update that PC, not access
 control. No global transaction or transport is added.
+
+## 7. Automatic updates
+
+`tool\dotori-update.ps1` installs DOTORI and, unless told otherwise, registers the
+`DOTORI-Update` scheduled task for the current user, without administrator rights.
+
+- **What is offered.** The `release` branch holds one file naming a commit and the
+  SHA-256 of each installed file. CI writes it, and only after every test passed on `main`.
+- **What is checked.** Every file must match its hash. The new version must then complete
+  Initialize and Sync in a temporary vault on that PC before the real one is touched.
+- **What happens on failure.** The previous scripts and local runner are put back, the
+  version is remembered as refused, and the next one is tried when it appears.
+  `<MirrorRoot>\dotori-update.json` holds the result and `dotori-update.log` the output.
+- **What it does not protect against.** Someone who controls the repository or its CI can
+  publish code that runs on your PC with your rights. Hashes and tests do not change that.
+- **Opting out.** Install with `-NoAutoUpdate`, or `Unregister-ScheduledTask DOTORI-Update`.

@@ -7,6 +7,15 @@ history contains private material. What is preserved is the order and the reason
 
 First public extraction. Nothing has been released yet.
 
+### Install with one command and stay current
+
+- `tool/dotori-update.ps1` installs the newest tested version and registers a per-user
+  scheduled task that keeps it so. Hash check, rehearsal in a throwaway vault, rollback.
+- CI publishes a commit to installations through the `release` branch only after all tests.
+- `-NoAutoUpdate` keeps updates manual. Installing by hand works as before.
+- Why: assets were synced every session, but DOTORI itself was not. Every PC had to be
+  upgraded by hand, so in practice they ran different versions until someone noticed.
+
 ### Browse and search a memory library
 
 - Initialize seeds topic guides, a space for searchable reading notes, and a separate

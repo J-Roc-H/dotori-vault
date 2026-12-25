@@ -59,3 +59,36 @@ jobs:
               if ($bytes | Where-Object { $_ -gt 127 }) { $bad += $_.FullName }
           }
           if ($bad) { $bad; throw "Non-ASCII bytes found in $($bad.Count) script(s)." }
+
+      - name: Install and update tests
+        shell: powershell
+        run: |
+          python -X utf8 tool/tests/test_update.py
+          if ($LASTEXITCODE -ne 0) { throw "Install/update tests failed." }
+
+  # Installed copies follow the `release` branch, which holds one file: the commit to
+  # install and the hash of each file. Nothing reaches it without passing the job above.
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release
+    steps:
+      - uses: actions/checkout@v4
+      - name: Point installations at this commit
+        run: |
+          git fetch -q origin main
+          if [ "$(git rev-parse origin/main)" != "$(git rev-parse HEAD)" ]; then
+            echo "A newer commit is already on main; leaving the release to it."; exit 0
+          fi
+          python3 tool/ci/make-release.py "$RUNNER_TEMP/release.json"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          blob=$(git hash-object -w "$RUNNER_TEMP/release.json")
+          tree=$(printf '100644 blob %s\trelease.json\n' "$blob" | git mktree)
+          parent=""
+          if git fetch -q origin release; then parent="-p $(git rev-parse FETCH_HEAD)"; fi
+          commit=$(git commit-tree "$tree" $parent -m "Release $(git rev-parse --short HEAD)")
+          git push origin "$commit:refs/heads/release"
