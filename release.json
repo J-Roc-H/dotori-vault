@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "commit": "15cf0a8c630af4815dd555cebda2afaff314d732",
+  "files": [
+    {
+      "path": "tool/sync-ai-shared.ps1",
+      "sha256": "d91eed2f65b29df4a2ff9a439ce1d7c805a0b801a009a2e145b778c8ab51a679"
+    },
+    {
+      "path": "tool/scripts/sync-ai-shared.ps1",
+      "sha256": "c4e4b728211aa53f136809bee0bb06bf726e95f906be3f802f5c2b87d09edcf6"
+    },
+    {
+      "path": "tool/dotori-update.ps1",
+      "sha256": "6b0748cbb1ba34dd7c5cb8b0e60da4145e9fe0d306346cd4a43508f0e7f64590"
+    },
+    {
+      "path": "vault_ai/skills/wrapup/SKILL.md",
+      "sha256": "d78ba7165db46455e04167e7a96c9c167758bc15714b9901c07df6cfb2815771"
+    },
+    {
+      "path": "vault_ai/skills/wrapup/_dotori-bundle.json",
+      "sha256": "e494d6a8e2ec8bb6faf606e42c816403b57e412f3e382624a8c8465516f0d1c7"
+    }
+  ]
+}
