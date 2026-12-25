@@ -93,8 +93,50 @@ not depend on the domain, so it is not in any domain guide: it is the AI vault's
 - Claude Code: an import line in `source/claude-CLAUDE.md`, for example
   `@~/<path to your vault>/user-rules.md`. Claude reads the file itself at session start.
 
+- Every other tool: `{{USER_RULES}}` in `source/common-AGENTS.md`; see
+  [below](#other-ai-tools).
+
 When the person corrects how an agent works, correct `user-rules.md`, never a published
 copy — see [memory.md](memory.md).
 
 **Route before reading, not after.** Deciding the domain first is what keeps the context
 small. Reading first and classifying afterwards has already spent what routing saves.
+
+## Other AI tools
+
+What gets connected is the tool, not the model: a new model inside Cursor or Claude Code
+needs nothing. DOTORI knows where these tools read global rules and skills, and connects
+one on the first sync after its folder appears:
+
+| Tool | Rules | Skills |
+|---|---|---|
+| Cursor | a `sessionStart` hook in `~/.cursor/hooks.json` | already reads `~/.claude/skills` |
+| Grok Build | `~/.grok/rules/dotori.md` | already reads `~/.claude/skills` |
+| Kimi Code | `~/.agents/AGENTS.md` | `~/.kimi-code/skills` |
+| OpenCode | `~/.config/opencode/AGENTS.md` | already reads `~/.claude/skills` |
+| Gemini CLI | `~/.gemini/GEMINI.md` | `~/.gemini/skills` |
+| Qwen Code | `~/.qwen/QWEN.md` | `~/.qwen/skills` |
+| GitHub Copilot CLI | `~/.copilot/copilot-instructions.md` | `~/.copilot/skills` |
+
+The locations come from each vendor's documentation. They have not all been confirmed in a
+live session; ask the tool for a line that exists only in your rules to check yours.
+
+- **Rules are opt-in.** Write `source/common-AGENTS.md` once and every tool above receives
+  it, inside a marked block. Text you wrote around the block stays.
+- **A tool DOTORI does not know** is recognised by a `skills` folder or an `AGENTS.md` in a
+  dot folder of your home. It is connected in that common layout and the log says so.
+- **Confirm or correct it** in `config/runtimes.json` in the vault. A row with the id of a
+  tool above replaces that row, and the file reaches all your machines:
+
+~~~json
+{
+  "schema": 1,
+  "runtimes": [
+    { "id": "newbot", "name": "New Bot", "home": "~/.newbot", "rules": "AGENTS.md", "skills": "skills" }
+  ],
+  "ignore": ["~/.not-an-ai-tool"]
+}
+~~~
+
+Leave out `skills` when the tool already reads `~/.claude/skills`, or it lists each skill
+twice. Agent definitions and session memory are not converted for these tools.

@@ -64,6 +64,7 @@ content and obey your organization's policy.
 | Asset | Current behavior |
 |---|---|
 | Skills | One sealed Markdown source publishes to Claude Code, Codex, and Antigravity's verified workspace skill path. Incomplete bundles are held. |
+| Other AI tools | Cursor, Grok Build, Kimi Code, OpenCode, Gemini CLI, Qwen Code and GitHub Copilot CLI are connected when their folder appears. Another tool needs one line in `config/runtimes.json`, not code. See [routing](docs/routing.md#other-ai-tools). |
 | Agent definitions | Claude Markdown definitions are the source; DOTORI converts only portable, unrestricted definitions to Codex TOML. Unsupported fields block conversion. Antigravity has no verified agent-definition convention, so DOTORI deliberately does not invent one. |
 | Rules | Opt-in sources can publish to Claude `CLAUDE.md`, Codex `AGENTS.md` and an Antigravity global plugin (`~/.gemini/config/plugins/dotori/`); existing local rules are otherwise left alone. |
 | Working with you | `user-rules.md` holds how agents should work with you. A rules source that carries a `{{USER_RULES}}` line receives its full text at every sync, so a correction given to one model reaches the others and survives an account change. Seeded once, never overwritten. |

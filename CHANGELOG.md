@@ -7,6 +7,12 @@ history contains private material. What is preserved is the order and the reason
 
 First public extraction. Nothing has been released yet.
 
+### Connect any AI tool
+
+- Cursor, Grok Build, Kimi Code, OpenCode, Gemini CLI, Qwen Code and GitHub Copilot CLI
+  receive shared skills and `source/common-AGENTS.md` once their folder exists.
+- Other tools: one row in `config/runtimes.json`. Unlisted ones are detected and reported.
+
 ### Install with one command and stay current
 
 - `tool/dotori-update.ps1` installs the newest tested version and registers a per-user

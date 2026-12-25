@@ -65,6 +65,8 @@ jobs:
         run: |
           python -X utf8 tool/tests/test_update.py
           if ($LASTEXITCODE -ne 0) { throw "Install/update tests failed." }
+          python -X utf8 tool/tests/test_other_tools.py
+          if ($LASTEXITCODE -ne 0) { throw "Other AI tool tests failed." }
 
   # Installed copies follow the `release` branch, which holds one file: the commit to
   # install and the hash of each file. Nothing reaches it without passing the job above.

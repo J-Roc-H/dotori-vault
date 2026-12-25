@@ -878,6 +878,9 @@ function Get-InstallCheck([string]$hookCommand) {
         $legacyGemini = Join-Path (Split-Path (Split-Path $AntigravityHome)) 'GEMINI.md'
         if (Test-Path -LiteralPath $legacyGemini) { $lines += ('[CHECK] Antigravity: {0} is not loaded as a global rule; its job is now the dotori plugin. Compare, then delete it yourself' -f $legacyGemini); $check++ }
     } else { $lines += '[--] Antigravity: not installed on this machine' }
+    foreach ($id in $otherRuntimesDone) { if ($unlistedRuntimes -notcontains $id) { $lines += ('[OK] Other AI tool connected: ' + $id) } }
+    foreach ($id in $unlistedRuntimes) { $lines += ('[CHECK] ' + $id + ' looks like an AI tool and was connected by guess; confirm it in config\runtimes.json (docs/routing.md)'); $check++ }
+    foreach ($p in $runtimeProblems) { $lines += ('[CHECK] AI tool not connected - ' + $p); $check++ }
     if ($todo -or $check) { $lines += ('{0} to do, {1} to check.' -f $todo, $check) } else { $lines += 'Nothing left to do.' }
     return $lines
 }
@@ -1036,6 +1039,122 @@ $hasCodex = Test-Path -LiteralPath $CodexHome
 # Antigravity is present only where its global config root exists.
 $hasAntigravity = Test-Path -LiteralPath $AntigravityHome
 $antigravityPlugin = Join-Path $AntigravityHome 'plugins\dotori'
+# Every other AI tool. Claude, Codex and Antigravity have their own code in this
+# script; adding a tool used to mean adding more of it. Everything else is one row: where the
+# tool keeps its home, its always-loaded rules file, and its skills folder. A tool is used
+# when its home exists. Rows in the vault's config\runtimes.json add tools or replace rows
+# here by id, and travel to every machine like any shared file.
+#   rules    file under home that receives source\common-AGENTS.md inside a marked block
+#   skills   folder under home for the shared skills. Empty when the tool already reads
+#            ~/.claude/skills: a second copy would list every skill twice
+#   context  'cursor': no global rules file exists, so a sessionStart hook delivers them
+#   detect   file or folder that must exist under home, when home alone proves nothing
+# Checked against each vendor's documentation on 2026-12-25.
+$builtInRuntimes = @'
+[
+ {"id":"agents","name":"tools that read ~/.agents (Kimi Code and others)","home":"~/.agents","rules":"AGENTS.md","always":true},
+ {"id":"cursor","name":"Cursor","home":"~/.cursor","context":"cursor"},
+ {"id":"grok","name":"Grok Build","home":"~/.grok","env":"GROK_HOME","rules":"rules/dotori.md"},
+ {"id":"kimi","name":"Kimi Code","home":"~/.kimi-code","env":"KIMI_CODE_HOME","skills":"skills"},
+ {"id":"opencode","name":"OpenCode","home":"~/.config/opencode","rules":"AGENTS.md"},
+ {"id":"gemini","name":"Gemini CLI","home":"~/.gemini","detect":"settings.json","rules":"GEMINI.md","skills":"skills"},
+ {"id":"qwen","name":"Qwen Code","home":"~/.qwen","rules":"QWEN.md","skills":"skills"},
+ {"id":"copilot","name":"GitHub Copilot CLI","home":"~/.copilot","rules":"copilot-instructions.md","skills":"skills"}
+]
+'@
+$runtimeProblems = @()
+$unlistedRuntimes = @()
+$otherRuntimesDone = @()
+function Test-InnerPath([string]$p) { return ($p -and $p -notmatch '(^|[\\/])\.\.([\\/]|$)|[:*?"<>|]' -and $p -notmatch '^[\\/]') }
+function Get-OtherRuntimes {
+    # Beside .claude, so a run whose homes are redirected never reaches the real ones.
+    $userHome = Split-Path $ClaudeHome
+    $rows = [ordered]@{}
+    $ignore = @()
+    foreach ($row in ($builtInRuntimes | ConvertFrom-Json)) { $rows[[string]$row.id] = $row }
+    $file = Join-Path $VaultRoot 'config\runtimes.json'
+    if (Test-Path -LiteralPath $file) {
+        try {
+            $extra = [IO.File]::ReadAllText($file, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF) | ConvertFrom-Json
+            foreach ($row in @($extra.runtimes | Where-Object { $_ })) { $rows[[string]$row.id] = $row }
+            $ignore = @($extra.ignore | Where-Object { $_ })
+        } catch { $script:runtimeProblems += 'config/runtimes.json is not readable: ' + $_.Exception.Message }
+    }
+    $known = @('.claude', '.codex', '.gemini', '.agents', '.ai-shared-sync') | ForEach-Object { Join-Path $userHome $_ }
+    $known += @($ClaudeHome, $CodexHome, $MirrorRoot)
+    foreach ($row in $rows.Values) {
+        $inner = @($row.rules, $row.skills, $row.detect | Where-Object { $_ })
+        # The list is shared data. It may only point inside this user's home.
+        if ([string]$row.id -notmatch '^[a-z0-9-]+$' -or [string]$row.home -notmatch '^~/' -or -not (Test-InnerPath ([string]$row.home).Substring(2)) -or @($inner | Where-Object { -not (Test-InnerPath $_) }).Count) {
+            $script:runtimeProblems += 'config/runtimes.json: row "' + $row.id + '" needs an id, a home starting with ~/ and paths that stay inside it'
+            continue
+        }
+        $path = Join-Path $userHome ([string]$row.home).Substring(2).Replace('/', '\')
+        $known += $path
+        if ($row.env) { $moved = [Environment]::GetEnvironmentVariable([string]$row.env); if ($moved -and [IO.Path]::IsPathRooted($moved)) { $path = $moved; $known += $path } }
+        if (-not $row.always -and -not (Test-Path -LiteralPath $path -PathType Container)) { continue }
+        if ($row.detect -and -not (Test-Path -LiteralPath (Join-Path $path $row.detect))) { continue }
+        [pscustomobject]@{ id = [string]$row.id; home = $path; rules = [string]$row.rules; skills = [string]$row.skills; context = [string]$row.context }
+    }
+    # A tool nobody listed yet. A skills folder or an AGENTS.md in a dot folder is the common
+    # layout, so it is connected that way now, and reported so someone confirms the row.
+    foreach ($base in @($userHome, (Join-Path $userHome '.config'))) {
+        if (-not (Test-Path -LiteralPath $base)) { continue }
+        foreach ($dir in Get-ChildItem -LiteralPath $base -Directory -Force -ErrorAction SilentlyContinue) {
+            if ($base -eq $userHome -and $dir.Name -notlike '.*') { continue }
+            if ($known -contains $dir.FullName -or $dir.LinkType) { continue }
+            $shown = '~' + $dir.FullName.Substring($userHome.Length).Replace('\', '/')
+            if ($ignore -contains $shown) { continue }
+            $hasSkills = Test-Path -LiteralPath (Join-Path $dir.FullName 'skills') -PathType Container
+            if (-not $hasSkills -and -not (Test-Path -LiteralPath (Join-Path $dir.FullName 'AGENTS.md') -PathType Leaf)) { continue }
+            $script:unlistedRuntimes += $shown
+            [pscustomobject]@{ id = $shown; home = $dir.FullName; rules = 'AGENTS.md'; skills = $(if ($hasSkills) { 'skills' } else { '' }); context = '' }
+        }
+    }
+}
+function Save-RuntimeFile([string]$path, [string]$text) {
+    $current = if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8) } else { $null }
+    if ($current -ceq $text) { return }
+    if ($null -ne $current) {
+        $backup = Join-Path $backupRoot (Get-Date -Format 'yyyyMMdd-HHmmss')
+        Ensure-Dir $backup
+        Copy-Item -LiteralPath $path -Destination (Join-Path $backup ((Split-Path (Split-Path $path) -Leaf) + '-' + (Split-Path $path -Leaf))) -Force
+    }
+    Write-Utf8 $path $text
+}
+# Only the marked block is ours. Whatever the person or the tool wrote around it stays.
+function Set-RulesBlock([string]$path, [string]$rules) {
+    $begin = '<!-- DOTORI:BEGIN generated by sync; edit source/common-AGENTS.md in the shared vault -->'
+    $end = '<!-- DOTORI:END -->'
+    $block = $begin + "`n" + $rules.Replace("`r", '').Trim() + "`n" + $end
+    $text = if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8) } else { '' }
+    $from = $text.IndexOf('<!-- DOTORI:BEGIN')
+    $to = $text.IndexOf($end)
+    if ($from -ge 0 -and $to -gt $from) { $text = $text.Substring(0, $from) + $block + $text.Substring($to + $end.Length) }
+    elseif ($from -ge 0 -or $to -ge 0) { throw "damaged DOTORI block, left as it was: $path" }
+    elseif ($text.Trim()) { $text = $text.TrimEnd() + "`n`n" + $block + "`n" }
+    else { $text = $block + "`n" }
+    Save-RuntimeFile $path $text
+}
+# Cursor keeps user rules in its own settings, not in a file. Its sessionStart hook may add
+# context to a new conversation, so the rules are stored as a ready answer and printed.
+function Set-CursorContext([string]$cursorHome, [string]$rules) {
+    $answer = Join-Path $cursorHome 'dotori-context.json'
+    $json = ([ordered]@{ additional_context = $rules.Replace("`r", '') } | ConvertTo-Json -Compress)
+    $json = [regex]::Replace($json, '[^\x00-\x7F]', { param($m) '\u' + ([int][char]$m.Value).ToString('x4') })
+    $hooksFile = Join-Path $cursorHome 'hooks.json'
+    $config = if (Test-Path -LiteralPath $hooksFile) { [IO.File]::ReadAllText($hooksFile, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF) | ConvertFrom-Json } else { [pscustomobject]@{ version = 1; hooks = [pscustomobject]@{} } }
+    if ($null -eq $config) { throw "empty hooks file, left as it was: $hooksFile" }
+    Save-RuntimeFile $answer $json
+    if (-not $config.hooks) { $config | Add-Member -NotePropertyName hooks -NotePropertyValue ([pscustomobject]@{}) -Force }
+    $command = 'cmd /c type "' + $answer + '"'
+    $entries = @($config.hooks.sessionStart | Where-Object { $_ })
+    if (@($entries | Where-Object { $_.command -eq $command }).Count) { return }
+    $entries = @($entries | Where-Object { [string]$_.command -notlike '*dotori-context.json*' }) + @([pscustomobject]@{ command = $command })
+    $config.hooks | Add-Member -NotePropertyName sessionStart -NotePropertyValue $entries -Force
+    Save-RuntimeFile $hooksFile ($config | ConvertTo-Json -Depth 20)
+}
+$otherRuntimes = @(Get-OtherRuntimes)
 if (-not $hasClaudeRoot) { Write-Warning "Claude project root not found, skipping its skill source: $ClaudeRoot" }
 if (-not $hasCodex) { Write-Warning "Codex home not found, skipping Codex publication: $CodexHome" }
 
@@ -1519,6 +1638,11 @@ foreach ($folder in Get-ChildItem -LiteralPath $skills -Directory) {
         if ($hasAntigravity) { $targets += (Join-Path $antigravityPlugin 'skills') }
         foreach ($ws in $ExtraWorkspace) { if ($ws -and (Test-Path -LiteralPath $ws)) { $targets += (Join-Path $ws '.agents\skills') } elseif ($ws) { Write-Warning ('Extra workspace not found: ' + $ws) } }
         foreach ($target in $targets) { Publish-SkillBundle $snap (Join-Path $target $folder.Name); $publishedTargets += $target }
+        foreach ($tool in $otherRuntimes) {
+            if (-not $tool.skills) { continue }
+            try { Publish-SkillBundle $snap (Join-Path (Join-Path $tool.home $tool.skills) $folder.Name) }
+            catch { $runtimeProblems += $tool.id + ': ' + $_.Exception.Message }
+        }
         foreach ($f in Get-ChildItem -LiteralPath $snap -File -Recurse -Force) {
             $rel = $folder.Name + '\' + $f.FullName.Substring($snap.Length).TrimStart('\')
             $skillRecords += [pscustomobject]@{relative=$rel;shared=(Hash-File $f.FullName);claude=(Hash-File (Join-Path (Join-Path $ClaudeHome 'skills') $rel));codex=$(if ($hasCodex) {Hash-File (Join-Path (Join-Path $CodexHome 'skills') $rel)})}
@@ -1576,6 +1700,21 @@ if ($hasCodex -and (Test-Path -LiteralPath $codexRulesSource)) {
         $codexRulesPublished = $true
     }
 }
+
+# The other tools. One that fails is reported and never stops the rest.
+$commonRulesSource = Join-Path $shared 'source\common-AGENTS.md'
+if (Test-Path -LiteralPath $commonRulesSource) {
+    $commonRules = Expand-UserRules ([IO.File]::ReadAllText($commonRulesSource, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF))
+    foreach ($tool in $otherRuntimes) {
+        try {
+            if ($tool.rules) { Set-RulesBlock (Join-Path $tool.home $tool.rules) $commonRules }
+            if ($tool.context -eq 'cursor') { Set-CursorContext $tool.home $commonRules }
+            $otherRuntimesDone += $tool.id
+        } catch { $runtimeProblems += $tool.id + ': ' + $_.Exception.Message }
+    }
+}
+$otherRuntimesDone = @($otherRuntimes | Where-Object { $_.id -in $otherRuntimesDone -or ($_.skills -and $_.id -ne 'agents') } | ForEach-Object { $_.id })
+foreach ($problem in $runtimeProblems) { Write-Warning ('AI tool: ' + $problem) }
 
 # Same rule for Claude's global router. Without it the shared source is kept in step by
 # hand, and a second machine never receives a change unless someone copies it there.
@@ -1946,6 +2085,7 @@ $log = @("# AI shared sync log", "", (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), "
     "Claude CLAUDE.md: $(if ($claudeRulesPublished) { 'republished' } else { 'unchanged or no shared source' })",
     "Antigravity plugin: $(if (-not $hasAntigravity) { 'not installed' } elseif ($antigravityPublished) { 'published' } else { 'unchanged or no shared source' })",
     "Memory: pushed $memPushed / pulled $memPulled / normalized $memNormalized / conflicts $($memConflicts.Count)",
+    "Other AI tools: $($otherRuntimesDone -join ', ')",
     "Machine: $machine",
     "Conflicts: $($conflicts.Count)",
     "Invalid skill folders: $($invalidSkillFolders.Count)",
@@ -1964,6 +2104,8 @@ $log = @("# AI shared sync log", "", (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), "
     "Handoffs older than $StaleHandoffDays days: $($staleHandoff.Count)",
     "Candidates waiting over $StaleHandoffDays days: $($candidatesWaiting.Count)",
     "Rules files (lines, budget ~30): $($rulesSizes -join ' | ')")
+foreach ($id in $unlistedRuntimes) { $log += '[CHECK] ' + $id + ' looks like an AI tool and was connected by guess; confirm it in config\runtimes.json' }
+foreach ($p in $runtimeProblems) { $log += '[CHECK] AI tool not connected - ' + $p }
 if ($legacyLeftovers.Count) {
     $log += ''; $log += '## Superseded per-machine files'
     $log += 'These are named from the old USERNAME-based machine key. Their contents were'
